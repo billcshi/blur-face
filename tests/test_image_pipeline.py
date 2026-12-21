@@ -153,7 +153,6 @@ def _batch(inputs, outputs, *, mask_engine="geometric", mask_preview=False):
         overwrite=False,
         model="unused.onnx",
         offline=True,
-        flow_enabled=False,
         min_face_size=1,
         blur_strategy="fixed",
         blur_kernel=21,

@@ -105,7 +105,8 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(detector.device, "cuda:0")
         yolo_model.predict.assert_called_once()
         predict = yolo_model.predict.call_args.kwargs
-        self.assertEqual(predict["imgsz"], 1280)
+        self.assertEqual(predict["imgsz"], 960)
+        self.assertTrue(predict["half"])
         self.assertEqual(predict["max_det"], 1000)
         self.assertEqual(predict["conf"], 0.4)
         self.assertEqual(predict["classes"], [0])

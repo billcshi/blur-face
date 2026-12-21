@@ -40,7 +40,11 @@ class ConfigTests(unittest.TestCase):
             config.sam2_model, "facebook/sam2.1-hiera-base-plus"
         )
         self.assertEqual(config.sam2_refresh_interval, 15)
-        self.assertTrue(config.temporal_stabilization)
+        self.assertIsNone(config.temporal_stabilization)
+        self.assertFalse(config.use_temporal_stabilization)
+        self.assertTrue(
+            AppConfig(Path("in.mp4"), mask_engine="sam2.1").use_temporal_stabilization
+        )
         self.assertEqual(config.device, "auto")
         self.assertFalse(config.mask_preview)
         self.assertEqual(config.backfill_frames, 10)
@@ -112,7 +116,11 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             AppConfig(Path("in.mp4"), backfill_frames=61).validate()
         with self.assertRaises(ConfigError):
-            AppConfig(Path("in.mp4"), release_hold_frames=13).validate()
+            AppConfig(Path("in.mp4"), release_hold_frames=31).validate()
+        with self.assertRaises(ConfigError):
+            AppConfig(Path("in.mp4"), detect_stride=0).validate()
+        with self.assertRaises(ConfigError):
+            AppConfig(Path("in.mp4"), detect_max_side=64).validate()
         with self.assertRaises(ConfigError):
             AppConfig(Path("in.mp4"), scene_cut_sensitivity=1.1).validate()
         with self.assertRaises(ConfigError):

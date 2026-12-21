@@ -1,4 +1,6 @@
-"""Explicitly selected face-detector backends with one stable box API."""
+"""Explicitly selected face-detector backends with adaptive scaling and FP16."""
+
+from __future__ import annotations
 
 import time
 
@@ -21,8 +23,13 @@ class _YuNetDetector:
     """Run the MIT-licensed YuNet model through OpenCV DNN."""
 
     def __init__(
-        self, model_path: str, device: str = "auto", allow_download: bool = True
+        self,
+        model_path: str,
+        device: str = "auto",
+        allow_download: bool = True,
+        max_side: int = 960,
     ):
+        del device
         t0 = time.time()
         resolved = _resolve_model(model_path, allow_download=allow_download)
         self.model = cv2.FaceDetectorYN.create(
@@ -34,6 +41,8 @@ class _YuNetDetector:
             top_k=5000,
         )
         self.device = "cpu"
+        self.max_side = int(max_side)
+        self._last_input_size: tuple[int, int] | None = None
         load_time = time.time() - t0
         print(f"Loaded OpenCV YuNet {resolved} ({load_time:.1f}s, CPU)")
 
@@ -44,16 +53,33 @@ class _YuNetDetector:
         height, width = frame.shape[:2]
         if height <= 0 or width <= 0:
             return np.empty((0, 5))
-        self.model.setInputSize((width, height))
+
+        scale = 1.0
+        detect_frame = frame
+        if self.max_side > 0 and max(height, width) > self.max_side:
+            scale = self.max_side / max(height, width)
+            target_w = max(1, int(round(width * scale)))
+            target_h = max(1, int(round(height * scale)))
+            detect_frame = cv2.resize(
+                frame, (target_w, target_h), interpolation=cv2.INTER_LINEAR
+            )
+            input_size = (target_w, target_h)
+        else:
+            input_size = (width, height)
+
+        if input_size != self._last_input_size:
+            self.model.setInputSize(input_size)
+            self._last_input_size = input_size
         self.model.setScoreThreshold(float(conf))
-        _retval, faces = self.model.detect(frame)
+        _retval, faces = self.model.detect(detect_frame)
         if faces is not None and len(faces):
             faces = np.asarray(faces, dtype=float)
+            inv = 1.0 / scale
             coordinates = np.empty((len(faces), 4), dtype=float)
-            coordinates[:, 0] = faces[:, 0]
-            coordinates[:, 1] = faces[:, 1]
-            coordinates[:, 2] = faces[:, 0] + faces[:, 2]
-            coordinates[:, 3] = faces[:, 1] + faces[:, 3]
+            coordinates[:, 0] = faces[:, 0] * inv
+            coordinates[:, 1] = faces[:, 1] * inv
+            coordinates[:, 2] = (faces[:, 0] + faces[:, 2]) * inv
+            coordinates[:, 3] = (faces[:, 1] + faces[:, 3]) * inv
             return np.concatenate((coordinates, faces[:, -1:]), axis=1)
         return np.empty((0, 5))
 
@@ -62,14 +88,15 @@ class _YoloDetector:
     """Run an explicitly installed Ultralytics detector and local weight."""
 
     def __init__(
-        self, model_path: str, device: str = "auto", allow_download: bool = True
+        self,
+        model_path: str,
+        device: str = "auto",
+        allow_download: bool = True,
+        max_side: int = 960,
     ):
         del allow_download
         t0 = time.time()
         try:
-            # YOLO models are deliberately never downloaded during video
-            # processing. The user must opt in through init/install-yolo and
-            # thereby see the upstream AGPL/Enterprise license notice.
             resolved = _resolve_model(model_path, allow_download=False)
         except FileNotFoundError as exc:
             raise DetectorError(
@@ -88,6 +115,10 @@ class _YoloDetector:
         self.model = YOLO(resolved)
         self.face_class_ids = self._validate_face_model()
         self.device = self._resolve_device(device)
+        self.use_half = self.device.startswith("cuda")
+        # Round inference size up to a multiple of 32 for YOLO stride alignment.
+        raw_size = max(320, int(max_side)) if max_side > 0 else 1280
+        self.imgsz = ((raw_size + 31) // 32) * 32
         load_time = time.time() - t0
         print(
             f"Loaded optional Ultralytics YOLO {resolved} "
@@ -163,15 +194,17 @@ class _YoloDetector:
         """Return (N, 5) rows of [x1,y1,x2,y2,confidence], or empty."""
         if not isinstance(frame, np.ndarray) or frame.ndim != 3:
             raise ValueError("detector frame must be a BGR image")
-        results = self.model.predict(
-            frame,
-            device=self.device,
-            conf=float(conf),
-            imgsz=1280,
-            max_det=1000,
-            classes=self.face_class_ids,
-            verbose=False,
-        )[0]
+        kwargs = {
+            "device": self.device,
+            "conf": float(conf),
+            "imgsz": self.imgsz,
+            "max_det": 1000,
+            "classes": self.face_class_ids,
+            "verbose": False,
+        }
+        if self.use_half:
+            kwargs["half"] = True
+        results = self.model.predict(frame, **kwargs)[0]
         boxes = getattr(results, "boxes", None)
         if boxes is not None and len(boxes) > 0:
             coordinates = boxes.xyxy.cpu().numpy()
@@ -189,6 +222,7 @@ class FaceDetector:
         device: str = "auto",
         allow_download: bool = True,
         backend: str = "yunet",
+        max_side: int = 960,
     ):
         implementations = {
             "yunet": _YuNetDetector,
@@ -202,6 +236,7 @@ class FaceDetector:
             model_path,
             device=device,
             allow_download=allow_download,
+            max_side=max_side,
         )
         self.device = self._implementation.device
 

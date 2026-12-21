@@ -286,8 +286,8 @@
                 <option value="mps">MPS</option>
               </select>
             </div>
-            <div class="field span-2 sam2-option video-only hidden">
-              <label class="check"><input id="temporal-stabilization" type="checkbox" checked><span data-i18n="temporalStabilization">Temporal stabilization</span><span class="help" tabindex="0" data-help="temporalStabilizationHelp">?</span></label>
+            <div class="field span-2 video-only">
+              <label class="check"><input id="temporal-stabilization" type="checkbox"><span data-i18n="temporalStabilization">Offline bidirectional stabilization</span><span class="help" tabindex="0" data-help="temporalStabilizationHelp">?</span></label>
             </div>
             <div class="field temporal-option hidden">
               <label for="backfill-frames" class="label-line"><span data-i18n="backfillFrames">Backfill frames</span><span class="help" tabindex="0" data-help="backfillFramesHelp">?</span></label>
@@ -295,7 +295,7 @@
             </div>
             <div class="field temporal-option hidden">
               <label for="release-hold-frames" class="label-line"><span data-i18n="releaseHoldFrames">Release hold frames</span><span class="help" tabindex="0" data-help="releaseHoldFramesHelp">?</span></label>
-              <input id="release-hold-frames" type="number" min="0" max="12" step="1" value="5">
+              <input id="release-hold-frames" type="number" min="0" max="30" step="1" value="5">
             </div>
             <div class="field temporal-option hidden">
               <label for="scene-cut-sensitivity" class="label-line"><span data-i18n="sceneCutSensitivity">Scene-cut sensitivity</span><span class="help" tabindex="0" data-help="sceneCutSensitivityHelp">?</span></label>
@@ -339,13 +339,6 @@
             <div class="field">
               <label for="min-face-size" class="label-line"><span data-i18n="minFaceSize">Minimum face size</span><span class="help" tabindex="0" data-help="minFaceSizeHelp">?</span></label>
               <input id="min-face-size" type="number" min="1" step="1" value="30">
-            </div>
-            <div class="field video-only">
-              <label for="tracking-preset" class="label-line"><span data-i18n="tracking">Tracking preset</span><span class="help" tabindex="0" data-help="trackingHelp">?</span></label>
-              <select id="tracking-preset">
-                <option value="quality">Quality</option>
-                <option value="fast">Fast</option>
-              </select>
             </div>
             </div>
             <div class="switches">
@@ -732,7 +725,7 @@
           "hidden", !sam2 || (imageMode() && node.classList.contains("video-only"))
         );
       });
-      const temporal = sam2 && !imageMode() && $("temporal-stabilization").checked;
+      const temporal = !imageMode() && $("temporal-stabilization").checked;
       document.querySelectorAll(".temporal-option").forEach(node => {
         node.classList.toggle("hidden", !temporal);
       });
@@ -743,6 +736,7 @@
       updateMediaOptions();
     }
     $("mask-engine").addEventListener("change", () => {
+      $("temporal-stabilization").checked = selectedMaskEngine() === "sam2.1";
       updateEngineOptions();
       updateDetectorModels();
       document.querySelectorAll(".preset").forEach(x => x.classList.remove("active"));
@@ -904,7 +898,6 @@
         blur_kernel_min: Number($("kernel-min").value),
         blur_kernel: Number($("kernel-max").value),
         min_face_size: Number($("min-face-size").value),
-        preset: $("tracking-preset").value,
         offline: $("offline").checked,
         no_nvenc: $("no-nvenc").checked
       };
