@@ -106,7 +106,13 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             AppConfig(Path("in.mp4"), mask_engine="unsafe").validate()
         with self.assertRaises(ConfigError):
-            AppConfig(Path("in.mp4"), mask_engine="face-parsing").validate()
+            AppConfig(
+                Path("in.mp4"), mask_engine="face-parsing", face_parsing_model=""
+            ).validate()
+        with self.assertRaises(ConfigError):
+            AppConfig(
+                Path("in.mp4"), detector="scrfd", model="bad.pt"
+            ).validate()
         with self.assertRaises(ConfigError):
             AppConfig(
                 Path("in.mp4"), mask_engine="sam2.1", sam2_model=""

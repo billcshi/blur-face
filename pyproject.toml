@@ -21,6 +21,13 @@ sam2 = [
     "safetensors>=0.8,<1",
     "transformers>=5.14,<6",
 ]
+face-parsing = [
+    "pillow>=12,<13",
+    "safetensors>=0.8,<1",
+    "transformers>=5.14,<6",
+]
+mediapipe = ["mediapipe>=0.10"]
+scrfd = ["onnxruntime>=1.18"]
 yolo = ["ultralytics==8.4.51"]
 
 [project.scripts]

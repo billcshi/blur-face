@@ -29,6 +29,7 @@ from .renderer import (
     apply_mask_preview,
     draw_debug_box,
 )
+from .face_segmenters import FaceParsingSegmenter, MediaPipeFaceSegmenter
 from .sam2_segmenter import Sam2VideoSegmenter
 from .temporal import (
     BoxGuidedMaskSmoother,
@@ -123,6 +124,18 @@ class VideoProcessor:
             max_side=config.detect_max_side,
         )
 
+    def _roi_segmenter(self):
+        config = self.config
+        if config.mask_engine == "face-parsing":
+            return FaceParsingSegmenter(
+                config.face_parsing_model,
+                device=config.device,
+                offline=config.offline,
+            )
+        if config.mask_engine == "mediapipe":
+            return MediaPipeFaceSegmenter()
+        return None
+
     def run(self) -> None:
         config = self.config
         if config.use_temporal_stabilization and not config.debug:
@@ -137,8 +150,8 @@ class VideoProcessor:
         config = self.config
         if config.offline:
             print("Model:   strict offline mode")
-        elif config.detector == "yolo":
-            print("Model:   local YOLO weight required; no runtime download")
+        elif config.detector in {"yolo", "scrfd"}:
+            print(f"Model:   local {config.detector.upper()} weight required; no runtime download")
         else:
             print("Model:   local model preferred; a missing model may download now")
         print("Privacy: video frames are processed locally after model initialization")
@@ -156,6 +169,7 @@ class VideoProcessor:
             info = source.info
             detector = self._detector()
             segmenter = None
+            roi_segmenter = None
             smoother = None
             proxy_shape = proxy_shape_for((info.height, info.width))
             if not config.debug and config.mask_engine == "sam2.1":
@@ -164,6 +178,12 @@ class VideoProcessor:
                     device=config.device,
                     offline=config.offline,
                 )
+            elif not config.debug and config.mask_engine in {
+                "face-parsing",
+                "mediapipe",
+            }:
+                roi_segmenter = self._roi_segmenter()
+            if segmenter is not None or roi_segmenter is not None:
                 smoother = BoxGuidedMaskSmoother(
                     release_hold_frames=config.release_hold_frames,
                     mask_scale=config.mask_scale,
@@ -191,13 +211,18 @@ class VideoProcessor:
             )
             print(f"Render:  {render_backend}")
             print(f"Mode:    {mode}")
-            if segmenter is None:
-                print(f"Mask:    geometric {config.mask_shape} (single-pass)")
-            else:
+            if segmenter is not None:
                 print(
                     "Mask:    SAM 2.1 streaming "
                     f"(correction every {config.sam2_refresh_interval} frames)"
                 )
+            elif roi_segmenter is not None:
+                print(
+                    f"Mask:    {config.mask_engine} ROI contour "
+                    f"(single-pass; combine={config.segmentation_combine})"
+                )
+            else:
+                print(f"Mask:    geometric {config.mask_shape} (single-pass)")
 
             frame_count = 0
             scene_id = 0
@@ -269,45 +294,60 @@ class VideoProcessor:
                                         is_predicted=track.is_predicted,
                                         confidence=track.confidence,
                                     )
-                            elif segmenter is not None and smoother is not None:
+                            elif (segmenter is not None or roi_segmenter is not None) and smoother is not None:
                                 seg_source = frame.copy() if config.mask_preview else frame
                                 if config.mask_preview:
                                     frame[:] = 0
                                 ambiguous = ambiguous_track_ids(tracks)
-                                need_prompt = (
-                                    scene_frame < 3
-                                    or scene_frame % config.sam2_refresh_interval == 0
-                                    or getattr(segmenter, "needs_reseed", False)
-                                )
-                                prompts = (
-                                    {
-                                        t.track_id: tuple(t.observed_box or t.box)
-                                        for t in tracks
-                                        if t.track_id not in ambiguous
-                                    }
-                                    if need_prompt
-                                    else {}
-                                )
-                                if len(tracks) > SAM_MEMORY_MAX_OBJECTS:
-                                    sam_masks: dict[int, np.ndarray | None] = {}
-                                else:
-                                    sam_masks = segmenter.track_frame(
-                                        seg_source,
-                                        prompts,
-                                        config.sam_mask_expansion,
-                                        "mask-only",
-                                        output_shape=proxy_shape,
+                                if segmenter is not None:
+                                    need_prompt = (
+                                        scene_frame < 3
+                                        or scene_frame % config.sam2_refresh_interval == 0
+                                        or getattr(segmenter, "needs_reseed", False)
                                     )
-                                    if segmenter.last_error and warning_count < 3:
+                                    prompts = (
+                                        {
+                                            t.track_id: tuple(t.observed_box or t.box)
+                                            for t in tracks
+                                            if t.track_id not in ambiguous
+                                        }
+                                        if need_prompt
+                                        else {}
+                                    )
+                                    if len(tracks) > SAM_MEMORY_MAX_OBJECTS:
+                                        raw_masks: dict[int, np.ndarray | None] = {}
+                                    else:
+                                        raw_masks = segmenter.track_frame(
+                                            seg_source,
+                                            prompts,
+                                            config.sam_mask_expansion,
+                                            "mask-only",
+                                            output_shape=proxy_shape,
+                                        )
+                                        if segmenter.last_error and warning_count < 3:
+                                            print(
+                                                "[WARN] SAM 2 tracking failed; "
+                                                f"using geometric coverage: {segmenter.last_error}"
+                                            )
+                                            warning_count += 1
+                                else:
+                                    raw_masks = roi_segmenter.segment_frame(
+                                        seg_source,
+                                        tracks,
+                                        ambiguous,
+                                        proxy_shape=proxy_shape,
+                                        dilation_ratio=config.sam_mask_expansion,
+                                    )
+                                    if roi_segmenter.last_error and warning_count < 3:
                                         print(
-                                            "[WARN] SAM 2 tracking failed; "
-                                            f"using geometric coverage: {segmenter.last_error}"
+                                            f"[WARN] {config.mask_engine} failed; "
+                                            f"using geometric coverage: {roi_segmenter.last_error}"
                                         )
                                         warning_count += 1
                                 final_mask = smoother.compose_frame(
                                     scene_id=scene_id,
                                     tracks=tracks,
-                                    raw_sam_masks=sam_masks,
+                                    raw_sam_masks=raw_masks,
                                     ambiguous_ids=ambiguous,
                                     source_shape=(info.height, info.width),
                                     proxy_shape=proxy_shape,
@@ -366,6 +406,8 @@ class VideoProcessor:
                             break
                 finally:
                     writer.finish()
+                    if roi_segmenter is not None:
+                        roi_segmenter.close()
 
         self._print_summary(frame_count, wall_start)
 
@@ -450,7 +492,7 @@ class VideoProcessor:
             solved = solver.solve(raw_observations, (info.height, info.width))
         return solved, frame_scenes, stats
 
-    # ── Path 2: Lightweight Offline Bidirectional Geometric ──
+    # ── Path 2: Lightweight Offline Bidirectional Geometric / ROI Engine ──
 
     def _run_offline_geometric(self) -> None:
         config = self.config
@@ -461,82 +503,148 @@ class VideoProcessor:
             f"(backfill={config.backfill_frames}, "
             f"release-hold={config.release_hold_frames})"
         )
-        print(f"Mask:    geometric {config.mask_shape}")
+        roi_segmenter = self._roi_segmenter()
+        if roi_segmenter is not None:
+            print(
+                f"Mask:    {config.mask_engine} ROI contour; "
+                f"combine={config.segmentation_combine}; failures=geometric"
+            )
+        else:
+            print(f"Mask:    geometric {config.mask_shape}")
 
-        with VideoSource(config.input) as source:
-            assert source.info is not None
-            info = source.info
-            detector = self._detector()
-            solved, _frame_scenes, scan_stats = self._scan_and_solve_trajectories(
-                source,
-                detector,
-                progress_end=45,
-                overall_started_at=wall_start,
+        try:
+            with VideoSource(config.input) as source:
+                assert source.info is not None
+                info = source.info
+                detector = self._detector()
+                solved, frame_scenes, scan_stats = self._scan_and_solve_trajectories(
+                    source,
+                    detector,
+                    progress_end=45,
+                    overall_started_at=wall_start,
+                )
+
+            frame_count = len(solved)
+            print(
+                f"Trajectory summary: frames={frame_count}, "
+                f"scenes={scan_stats['scene_cuts'] + 1}, "
+                f"max_concurrent={scan_stats['max_concurrent']}"
             )
 
-        frame_count = len(solved)
-        print(
-            f"Trajectory summary: frames={frame_count}, "
-            f"scenes={scan_stats['scene_cuts'] + 1}, "
-            f"max_concurrent={scan_stats['max_concurrent']}"
-        )
-
-        render_effect = apply_mask_preview if config.mask_preview else apply_blur
-        render_started = time.perf_counter()
-        with VideoSource(config.input) as source:
-            with FFmpegEncoder(
-                config.output,
-                info.width,
-                info.height,
-                info.fps,
-                config.input,
-                use_nvenc=config.use_nvenc,
-                overwrite=config.overwrite,
-                ffmpeg_exe=config.ffmpeg,
-                include_audio=not config.mask_preview,
-                temporary_directory=config.job_temp_dir,
-            ) as encoder:
-                render_backend = "GPU (OpenCV CUDA)" if HAS_CUDA else "CPU"
-                print(f"Render:  {render_backend}; encode={encoder.codec}")
-                writer = _AsyncFrameWriter(encoder)
-                try:
-                    for frame_index in range(frame_count):
-                        with self.profiler.phase("read"):
-                            ok, frame = source.read()
-                        if not ok:
-                            raise VideoInputError(
-                                "input ended before the analyzed frame count"
-                            )
-                        with self.profiler.phase("render"):
-                            if config.mask_preview:
-                                frame[:] = 0
-                            for track in solved[frame_index]:
-                                kernel = config.blur_kernel_for_frame(
-                                    track.confidence,
-                                    track.threshold,
-                                    frame.shape[:2],
+            proxy_shape = proxy_shape_for((info.height, info.width))
+            smoother = (
+                BoxGuidedMaskSmoother(
+                    release_hold_frames=config.release_hold_frames,
+                    mask_scale=config.mask_scale,
+                    mask_shape=config.mask_shape,
+                    segmentation_combine=config.segmentation_combine,
+                )
+                if roi_segmenter is not None
+                else None
+            )
+            warning_count = 0
+            render_effect = apply_mask_preview if config.mask_preview else apply_blur
+            render_started = time.perf_counter()
+            with VideoSource(config.input) as source:
+                with FFmpegEncoder(
+                    config.output,
+                    info.width,
+                    info.height,
+                    info.fps,
+                    config.input,
+                    use_nvenc=config.use_nvenc,
+                    overwrite=config.overwrite,
+                    ffmpeg_exe=config.ffmpeg,
+                    include_audio=not config.mask_preview,
+                    temporary_directory=config.job_temp_dir,
+                ) as encoder:
+                    render_backend = "GPU (OpenCV CUDA)" if HAS_CUDA else "CPU"
+                    print(f"Render:  {render_backend}; encode={encoder.codec}")
+                    writer = _AsyncFrameWriter(encoder)
+                    try:
+                        for frame_index in range(frame_count):
+                            with self.profiler.phase("read"):
+                                ok, frame = source.read()
+                            if not ok:
+                                raise VideoInputError(
+                                    "input ended before the analyzed frame count"
                                 )
-                                for coverage_box in track.coverage_boxes:
-                                    render_effect(
-                                        frame,
-                                        coverage_box,
-                                        kernel,
-                                        mask_scale=config.mask_scale,
-                                        mask_shape=config.mask_shape,
+                            tracks = solved[frame_index]
+                            with self.profiler.phase("render"):
+                                if roi_segmenter is not None and smoother is not None:
+                                    seg_source = frame.copy() if config.mask_preview else frame
+                                    if config.mask_preview:
+                                        frame[:] = 0
+                                    ambiguous = ambiguous_track_ids(tracks)
+                                    raw_masks = roi_segmenter.segment_frame(
+                                        seg_source,
+                                        tracks,
+                                        ambiguous,
+                                        proxy_shape=proxy_shape,
+                                        dilation_ratio=config.sam_mask_expansion,
                                     )
-                        with self.profiler.phase("write"):
-                            writer.write(frame)
-                        self._show_analysis_progress(
-                            frame_index + 1,
-                            frame_count,
-                            "render",
-                            overall_start=45,
-                            overall_end=100,
-                            started_at=render_started,
-                            overall_started_at=wall_start,
-                        )
-                finally:
-                    writer.finish()
+                                    if roi_segmenter.last_error and warning_count < 3:
+                                        print(
+                                            f"[WARN] {config.mask_engine} failed; "
+                                            f"using geometric coverage: {roi_segmenter.last_error}"
+                                        )
+                                        warning_count += 1
+                                    final_mask = smoother.compose_frame(
+                                        scene_id=frame_scenes[frame_index],
+                                        tracks=tracks,
+                                        raw_sam_masks=raw_masks,
+                                        ambiguous_ids=ambiguous,
+                                        source_shape=(info.height, info.width),
+                                        proxy_shape=proxy_shape,
+                                    )
+                                    if tracks:
+                                        kernel = max(
+                                            config.blur_kernel_for_frame(
+                                                t.confidence,
+                                                t.threshold,
+                                                frame.shape[:2],
+                                            )
+                                            for t in tracks
+                                        )
+                                        apply_full_mask_effect(
+                                            frame,
+                                            final_mask,
+                                            kernel,
+                                            mask_preview=config.mask_preview,
+                                        )
+                                else:
+                                    if config.mask_preview:
+                                        frame[:] = 0
+                                    for track in tracks:
+                                        kernel = config.blur_kernel_for_frame(
+                                            track.confidence,
+                                            track.threshold,
+                                            frame.shape[:2],
+                                        )
+                                        for coverage_box in track.coverage_boxes:
+                                            render_effect(
+                                                frame,
+                                                coverage_box,
+                                                kernel,
+                                                mask_scale=config.mask_scale,
+                                                mask_shape=config.mask_shape,
+                                            )
+                            with self.profiler.phase("write"):
+                                writer.write(frame)
+                            self._show_analysis_progress(
+                                frame_index + 1,
+                                frame_count,
+                                "render",
+                                overall_start=45,
+                                overall_end=100,
+                                started_at=render_started,
+                                overall_started_at=wall_start,
+                            )
+                    finally:
+                        writer.finish()
+        finally:
+            if roi_segmenter is not None:
+                roi_segmenter.close()
 
         self._print_summary(frame_count, wall_start)
 
