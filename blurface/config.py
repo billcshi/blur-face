@@ -33,7 +33,7 @@ class AppConfig:
     mask_engine: str = "geometric"
     sam_mask_expansion: float = 0.12
     segmentation_combine: str = "union"
-    sam2_model: str = "facebook/sam2.1-hiera-base-plus"
+    sam2_model: str = "facebook/sam2.1-hiera-small"
     sam2_refresh_interval: int = 15
     face_parsing_model: str = "jonathandinu/face-parsing"
     temporal_stabilization: bool | None = None
@@ -59,10 +59,10 @@ class AppConfig:
 
     @property
     def use_temporal_stabilization(self) -> bool:
-        """Default on for SAM 2.1, off (fast single-pass) for geometric/ROI engines."""
+        """Default off (ultra-fast single-pass) for geometric; on for contour engines."""
         if self.temporal_stabilization is not None:
             return bool(self.temporal_stabilization)
-        return self.mask_engine == "sam2.1"
+        return self.mask_engine in {"sam2.1", "face-parsing", "mediapipe"}
 
     def validate(self) -> AppConfig:
         if not self.input:

@@ -243,8 +243,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--sam2-model",
-        default="facebook/sam2.1-hiera-base-plus",
-        help="Local Transformers model directory or SAM 2.1 model ID",
+        default="facebook/sam2.1-hiera-small",
+        help="Local Transformers model directory or SAM 2.1 model ID (default: hiera-small)",
     )
     parser.add_argument(
         "--sam2-refresh-interval",
@@ -263,7 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Offline two-pass bidirectional trajectory & mask stabilization "
-            "(default: on for sam2.1, off/single-pass for geometric)"
+            "(default: on for sam2.1/face-parsing/mediapipe, off/single-pass for geometric)"
         ),
     )
     parser.add_argument(

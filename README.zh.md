@@ -8,22 +8,16 @@
 Blur Face 在本机完成视频或图片的解码、分析、遮挡和写入。网页只连接
 `127.0.0.1`，不会上传媒体内容。
 
-## 遮挡模式
+## 遮挡模式与开箱即用预设
 
-- **快速几何遮挡**是默认模式。所选检测器检测人脸，本地 tracker
-  填补短暂漏检，现有几何 mask 以低启动开销单遍渲染。
-- **SAM 2.1 高质量遮挡**使用检测框发现人脸和定期纠偏，再由 SAM
-  video memory 产生贴合人脸的轮廓。它使用离线两遍流程，因此可以在后来
-  检测到人脸时修补较早帧，并在渲染前对跨 Track 的最终 mask 做运动对齐和稳定。
+普通用户**无需展开高级参数**：在主界面选好输入/输出、挑一个遮挡模式、选好三档隐私预设（**标准 / 强力 / 严格隐私**）即可直接开始。
 
-本项目不再依赖人脸解析/BiSeNet。默认的
-`face_detection_yunet_2023mar.onnx` 来自 OpenCV Zoo，采用 MIT 许可；
-OpenCV 4.5+ 以及官方 SAM 2 代码和 checkpoint 使用 Apache-2.0。
-Ultralytics YOLO 只作为明确选择的可选检测器提供：Ultralytics 默认适用
-AGPL-3.0，除非另有 Enterprise 许可；`akanametov/yolo-face` 1.0.0 权重
-按上游声明适用 GPL-3.0 或相应 Enterprise 许可。其训练说明使用 WIDER FACE，
-该数据集自身条款也继续适用。基础环境不会安装 YOLO，也不会因发现 `.pt`
-文件而自动启用。
+- **快速几何遮挡**（默认）：单遍卡尔曼 + ByteTrack 两阶段追踪，带切镜重置和自适应多级高速模糊；也支持一键开启轻量离线双向轨迹补全（`--temporal-stabilization`）。
+- **人脸语义分割（SegFormer GPU · 推荐）**（`--mask-engine face-parsing`）：仅对人脸 ROI 做单次 GPU Batch 语义分割（默认 `jonathandinu/face-parsing`），默认开启离线双向轨迹稳定，NVIDIA 显卡上比 SAM 2.1 快一个数量级且紧贴面部轮廓、不吸背景。
+- **SAM 2.1 高质量遮挡**（`--mask-engine sam2.1`）：两遍分块 GPU 传播（默认 `facebook/sam2.1-hiera-small`），每块共享一个视频 session、自动前向/反向补帧并做轨迹引导平滑，适合复杂遮挡与大角度侧脸。
+- **MediaPipe 人脸网格（极速贴脸）**（`--mask-engine mediapipe`）：零 PyTorch 468 点脸型轮廓多边形，极端侧脸或重遮挡自动 fail-closed 回退几何遮罩。
+
+默认检测器 `face_detection_yunet_2023mar.onnx` 来自 OpenCV Zoo（MIT 许可）；另可选本地 **SCRFD ONNX**（`--detector scrfd`，优先 `onnxruntime` GPU/CPU，未安装时自动回退 OpenCV DNN）和可选 **Ultralytics YOLO**（`--detector yolo`，AGPL-3.0 / Enterprise，`akanametov/yolo-face` 权重适用 GPL-3.0 / Enterprise 及 WIDER FACE 条款）。第三方权重均不会自动下载或静默启用。
 
 ## 静态图片与批处理
 
@@ -101,56 +95,19 @@ SAM 安装器在检测到 NVIDIA 时安装已测试的 CUDA 运行时，否则�
 
 普通 `git pull` 不需要重新初始化，除非依赖 lock 文件或安装脚本发生变化。
 
-## 本地工作台
+## 本地工作台（开箱即用）
 
-主界面保留媒体类型、输入、输出、遮挡模式和隐私预设。图片模式可选择一张
-或多张本机图片及输出文件夹，视频模式保持原有单输入/输出流程。没有安装可选 YOLO 时，遮挡
-模式中只有“快速几何 · YuNet”和“SAM 高质量 · YuNet”两项；完整安装 YOLO
-后，同一个选择框会增加“快速几何 · YOLO”和“SAM · YOLO”。展开
-“**高级参数**”后，只显示与所选引擎相关的设置：
+![Blur Face Local Studio](docs/blur-face-local-studio.png)
 
-- 选择与当前组合模式中检测器匹配的模型；
-- 通用模糊、追踪、输出和诊断参数；
-- 几何遮挡及 SAM fallback 的形状和范围；
-- SAM 模型、设备、纠偏间隔、合并方式、时序窗口、切镜灵敏度和临时存储上限。
+主界面专为**零调参开箱即用**设计：选好媒体类型、输入、输出、遮挡模式和三档完整隐私预设套装即可直接运行：
 
-隐私预设不会再静默切换遮挡引擎。UI 会自动选择中英文，也可手动选择
-`Auto / EN / 中文`。
-YOLO 自动发现严格限制为已校验的 `yolov11m-face.pt`；其他本地 YOLO 权重
-还必须在运行时通过 `detect` task 和明确的 `face` 类检查。
+- **标准（默认）**：日常手机视频均衡 — 圆角矩形、自适应模糊 `101–251`、`1.5×` 覆盖、并集、`0.12` 轮廓膨胀、向前补全 10 帧、消失保持 5 帧。
+- **强力**：快速运动 / 60fps 手机视频 — 自适应模糊 `151–301`、`1.65×` 覆盖、`0.18` 膨胀、向前补全 15 帧、消失保持 8 帧。
+- **严格隐私**：最大覆盖零漏遮 — 完整矩形、固定 `301` 重度模糊、`1.6×` 覆盖、`0.22` 膨胀、向前补全 20 帧、消失保持 10 帧。
 
-启用“**遮挡区域测试视频**”后，输出为黑色背景，蓝色像素就是正常结果最终会
-模糊的准确范围；其中不包含原视频像素、音频、检测框、Track ID 或文字。
+选择 **Face Parsing**、**SAM 2.1** 或 **MediaPipe 人脸网格** 时会自动启用离线双向轨迹稳定；选择 **快速几何遮挡** 时默认保持极速单遍。切换隐私预设不会覆盖当前遮挡模式。如需切换检测器（`YuNet`、`SCRFD ONNX` 或已安装的 `YOLO`）、更换 SAM 2.1 尺寸（`Small` / `Tiny` / `Base+` / `Large`）或自定义模型路径，可按需展开**高级参数**。UI 支持中英文自动识别与 `Auto / EN / 中文` 手动切换。
 
-进度百分比会单调覆盖分析、Track 稳定、最终场景 mask 稳定和渲染编码。
-SAM 日志会显示模型初始化耗时、设备、视频信息、镜头数、纠偏次数、prompt、
-有效/fallback mask、反向补帧、memory reset、各 pass 工作量、整个任务 ETA、
-临时存储峰值和各阶段耗时。
-
-## SAM mask 语义
-
-先在每个 Track 内做时序修正，再合并并平滑最终场景 mask：
-
-1. 分析视频并保存有上限的代理分辨率 mask；
-2. 在 `(scene_id, track_id)` 内修补和稳定；
-3. 应用 SAM 与几何范围的合并策略；
-4. 合并所有 Track，并稳定最终场景 mask；
-5. 重新读取原视频并统一渲染。
-
-合并方式：
-
-- `union`：将当前 tracker 几何范围加入 SAM 轮廓，推荐；
-- `intersection`：将 SAM 轮廓裁剪在当前几何范围内；
-- `mask-only`：有效时只渲染 SAM 轮廓，不加入检测框。
-
-稀疏、单轴细条、覆盖不足、破碎、空白、缺失或非有限分数、失败或漂移的
-SAM mask，在所有组合方式下都会使用配置的几何 fallback。检测到切镜后会
-清除 tracker、SAM memory、反向缓存和时序历史；两人交叉且身份不明确时，
-不会用这些 Track ID 提示 SAM。
-
-默认新出现的可靠人脸最多在同一连续镜头内向前修补 10 帧。遇到切镜、真实
-边缘进入、不合理运动或缩放、外观证据不足或与他人重叠时立即停止。代理帧、
-mask 和 SQLite 元数据默认有 4096 MiB 硬上限，并在成功、失败或 UI 取消后清理。
+启用“**遮挡区域测试视频**”后，输出为黑色背景，蓝色像素就是正常结果最终会模糊的准确范围；其中不包含原视频像素、音频、检测框、Track ID 或文字。
 
 ## CLI
 
@@ -158,19 +115,24 @@ mask 和 SQLite 元数据默认有 4096 MiB 硬上限，并在成功、失败或
 .\.venv\Scripts\blur-face.exe input.mov -o output.mp4 --overwrite
 
 .\.venv\Scripts\blur-face.exe input.mov -o output.mp4 `
-  --mask-engine sam2.1 `
-  --detector yolo `
-  --model yolov11m-face.pt `
-  --segmentation-combine union `
-  --device auto `
+  --mask-engine face-parsing `
+  --detector scrfd `
+  --model models\scrfd_10g_bnkps.onnx `
+  --device cuda `
   --overwrite
 ```
 
 ```bash
 .venv/bin/blur-face input.mov -o output.mp4 --overwrite
 
+# 快速几何 + 轻量离线双向轨迹补全
+.venv/bin/blur-face input.mov -o output.mp4 --temporal-stabilization --overwrite
+
+# SAM 2.1（默认 hiera-small，分块 GPU 传播）
+.venv/bin/blur-face input.mov -o output.mp4 --mask-engine sam2.1 --device cuda --overwrite
+
+# 单张/批量图片
 .venv/bin/blur-face portrait.jpg -o portrait_blurred.jpg
-.venv/bin/blur-face first.jpg second.png -o blurred-images/
 .venv/bin/blur-face photos/ -o blurred-images/
 ```
 
@@ -178,22 +140,24 @@ mask 和 SQLite 元数据默认有 4096 MiB 硬上限，并在成功、失败或
 
 | 参数 | 默认值 | 用途 |
 |---|---:|---|
-| `--detector` | `yunet` | `yunet` 或明确安装的 `yolo` |
-| `--model` | `face_detection_yunet_2023mar.onnx` | 本地 YuNet ONNX 模型 |
-| `--thresh` | `0.3` | 检测置信度阈值 |
-| `--mask-engine` | `geometric` | `geometric` 或 `sam2.1` |
-| `--mask-shape` | `rounded-rect` | 几何和 SAM fallback 形状 |
-| `--mask-scale` | `1.5` | 几何和 fallback 扩张范围 |
+| `--detector` | `yunet` | `yunet`、可选 `scrfd`（ONNX）或可选 `yolo` |
+| `--model` | `face_detection_yunet_2023mar.onnx` | 本地检测权重（`.onnx` 或 `.pt`） |
+| `--detect-max-side` | `960` | 1080p/4K 检测自适应最大边长（`0` 为原分辨率） |
+| `--detect-stride` | `1` | 检测步长（`1`–`15` 帧） |
+| `--thresh` | `0.3` | 主检测置信度阈值 |
+| `--mask-engine` | `geometric` | `geometric`、`face-parsing`、`sam2.1` 或 `mediapipe` |
+| `--mask-shape` | `rounded-rect` | 几何与 fallback 形状 |
+| `--mask-scale` | `1.5` | 几何与 fallback 扩张范围 |
 | `--segmentation-combine` | `union` | `union`、`intersection` 或 `mask-only` |
-| `--sam-mask-expansion` | `0.12` | SAM 轮廓扩张比例 |
-| `--sam2-model` | `facebook/sam2.1-hiera-base-plus` | SAM 目录或模型 ID |
-| `--sam2-refresh-interval` | `15` | 所选检测器纠偏间隔 |
-| `--device` | `auto` | SAM/YOLO 设备：自动、CPU、CUDA 或 MPS |
-| `--[no-]temporal-stabilization` | 开 | 离线两遍时序稳定 |
-| `--backfill-frames` | `10` | 同镜头反向修补窗口 |
-| `--release-hold-frames` | `5` | 对齐后轮廓过渡窗口 |
+| `--sam-mask-expansion` | `0.12` | 轮廓膨胀比例 |
+| `--sam2-model` | `facebook/sam2.1-hiera-small` | SAM 2.1 模型 ID 或本地目录 |
+| `--face-parsing-model` | `jonathandinu/face-parsing` | Face Parsing 模型 ID 或本地目录 |
+| `--device` | `auto` | 计算设备：`auto`、`cpu`、`cuda` 或 `mps` |
+| `--[no-]temporal-stabilization` | 按引擎自动 | 几何默认关（极速单遍）；轮廓引擎默认开 |
+| `--backfill-frames` | `10` | 同镜头向前预测补帧窗口 |
+| `--release-hold-frames` | `5` | 消失后过渡保持窗口 |
 | `--scene-cut-sensitivity` | `0.55` | 镜头切换重置灵敏度 |
-| `--temporal-storage-limit-mb` | `4096` | 临时存储硬上限 |
+| `--lost-buffer` | `15` | 单遍卡尔曼丢失保持帧数 |
 | `--mask-preview` | 关 | 黑/蓝最终 mask 测试视频 |
 
 运行 `blur-face --help` 查看全部追踪、模糊、编码和离线参数。

@@ -37,14 +37,15 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.sam_mask_expansion, 0.12)
         self.assertEqual(config.segmentation_combine, "union")
         self.assertEqual(
-            config.sam2_model, "facebook/sam2.1-hiera-base-plus"
+            config.sam2_model, "facebook/sam2.1-hiera-small"
         )
         self.assertEqual(config.sam2_refresh_interval, 15)
         self.assertIsNone(config.temporal_stabilization)
         self.assertFalse(config.use_temporal_stabilization)
-        self.assertTrue(
-            AppConfig(Path("in.mp4"), mask_engine="sam2.1").use_temporal_stabilization
-        )
+        for engine in ("sam2.1", "face-parsing", "mediapipe"):
+            self.assertTrue(
+                AppConfig(Path("in.mp4"), mask_engine=engine).use_temporal_stabilization
+            )
         self.assertEqual(config.device, "auto")
         self.assertFalse(config.mask_preview)
         self.assertEqual(config.backfill_frames, 10)

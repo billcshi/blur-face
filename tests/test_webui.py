@@ -527,7 +527,7 @@ class WebUiTests(unittest.TestCase):
         self.assertIn('class="field contour-option hidden"', html)
         self.assertIn('value="face-parsing"', html)
         self.assertIn('value="mediapipe"', html)
-        self.assertIn("人脸语义分割（SegFormer GPU）", html)
+        self.assertIn("人脸语义分割（SegFormer GPU · 推荐）", html)
         self.assertIn("MediaPipe 人脸网格（极速贴脸）", html)
         self.assertIn('value="sam2.1"', html)
         self.assertIn('<details class="advanced-panel">', html)

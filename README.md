@@ -8,25 +8,32 @@
 Blur Face decodes, analyzes, masks, and writes video or images on the local
 computer. The browser page connects only to `127.0.0.1`; media is never uploaded.
 
-## Masking modes
+## Masking modes & out-of-the-box presets
 
-- **Fast geometric** is the default. The selected detector finds faces, the local
-  tracker bridges short gaps, and the existing geometric masks render in one
-  pass with low startup cost.
-- **SAM 2.1 high quality** uses detector boxes for discovery and correction, then
-  SAM video memory produces face-shaped masks. It uses an offline two-pass
-  pipeline so later detections can repair earlier frames and the final
-  cross-track mask can be motion-aligned and stabilized before rendering.
+Most users never need to open **Advanced settings**: pick your video/images,
+choose a masking mode, select a privacy preset (**Standard**, **Strong**, or
+**Strict**), and click **Start**.
 
-Face parsing/BiSeNet is not a dependency. The default
-`face_detection_yunet_2023mar.onnx` detector comes from OpenCV Zoo and is MIT
-licensed. OpenCV 4.5+ and official SAM 2 code/checkpoints use Apache-2.0.
-Ultralytics YOLO is available only as an explicit optional detector:
-Ultralytics is AGPL-3.0 unless covered by an Enterprise license, and the
-`akanametov/yolo-face` 1.0.0 weight is offered upstream under GPL-3.0 or an
-applicable Enterprise license. Its training recipe identifies WIDER FACE, whose
-dataset terms also remain applicable. YOLO is not installed by the base runtime
-and is never selected from a `.pt` file automatically.
+- **Fast geometric** (default): single-pass Kalman + ByteTrack two-stage
+  tracking with scene-cut reset and adaptive multi-scale blur. Optionally
+  enables lightweight offline bidirectional trajectory repair via
+  `--temporal-stabilization` (or one checkbox in the UI).
+- **Face Parsing (SegFormer GPU · recommended)** (`--mask-engine face-parsing`):
+  runs a single batched GPU pass over cropped face ROIs (default
+  `jonathandinu/face-parsing`) with offline bidirectional trajectory smoothing
+  enabled by default—fast on NVIDIA GPUs while cleanly hugging facial contours.
+- **SAM 2.1 high quality** (`--mask-engine sam2.1`): two-pass chunked GPU
+  propagation (default `facebook/sam2.1-hiera-small`) with shared per-chunk
+  video memory, automatic forward/reverse backfill, and box-guided smoothing.
+- **MediaPipe Face Mesh (fast)** (`--mask-engine mediapipe`): zero-PyTorch
+  468-point jawline contour masking with automatic fail-closed geometric
+  fallback on extreme profiles or occlusions.
+
+The default `face_detection_yunet_2023mar.onnx` detector comes from OpenCV Zoo
+(MIT). Optional **SCRFD ONNX** (`--detector scrfd`, using `onnxruntime` GPU/CPU
+with OpenCV DNN fallback) and optional **Ultralytics YOLO** (`--detector yolo`,
+AGPL-3.0 / Enterprise; `akanametov/yolo-face` GPL-3.0 / Enterprise + WIDER FACE
+terms) are never downloaded or enabled automatically.
 
 ## Still images and batches
 
@@ -123,64 +130,33 @@ files or the setup scripts changed.
 
 ## Local Studio
 
-The main form exposes media type, input, output, masking mode, and privacy
-preset. Image mode accepts one or many local paths and an output folder, while
-video mode retains its single input/output workflow. Without optional YOLO it
-shows two YuNet modes: Fast geometric
-and SAM high quality. After a complete YOLO installation, the same selector
-adds Fast geometric · YOLO and SAM · YOLO. **Advanced settings** expands the
-controls that apply to the selected engine:
+![Blur Face Local Studio](docs/blur-face-local-studio.png)
 
-- the model matching the detector already named by the selected mode;
-- common blur, tracking, output, and diagnostic settings;
-- geometric/fallback shape and coverage;
-- SAM model, device, correction interval, mask combination, temporal window,
-  scene-cut sensitivity, and temporary-storage limit.
+The main form is designed to work out of the box without opening **Advanced
+settings**: choose media type, input, output, masking mode, and one of the
+three complete privacy presets:
 
-Privacy presets never change the selected masking engine. The UI supports
-automatic English/Chinese selection and manual `Auto / EN / 中文` switching.
-Automatic YOLO discovery is intentionally limited to the verified
-`yolov11m-face.pt`; arbitrary local YOLO weights must also pass a runtime
-`detect` task and explicit `face` class check.
+- **Standard (default)**: balanced daily smartphone video — rounded rectangle,
+  adaptive blur `101–251`, `1.5×` coverage, `union`, `0.12` contour expansion,
+  10-frame backfill, 5-frame release hold.
+- **Strong**: fast motion / 60fps footage — adaptive blur `151–301`, `1.65×`
+  coverage, `0.18` expansion, 15-frame backfill, 8-frame release hold.
+- **Strict privacy**: maximum coverage — full rectangle, fixed `301` blur,
+  `1.6×` coverage, `0.22` expansion, 20-frame backfill, 10-frame release hold.
+
+Selecting **Face Parsing**, **SAM 2.1**, or **MediaPipe Face Mesh**
+automatically enables offline bidirectional trajectory stabilization, while
+**Fast geometric** stays ultra-fast single-pass by default. Privacy presets
+never overwrite the selected masking engine. **Advanced settings** remains
+available when you want to switch the detector (`YuNet`, `SCRFD ONNX`, or
+installed `YOLO`), pick a different SAM 2.1 size (`Small` / `Tiny` / `Base+` /
+`Large`), set a custom Face Parsing checkpoint, or fine-tune individual knobs.
+The UI supports automatic English/Chinese selection and manual `Auto / EN / 中文`
+switching.
 
 Enable **Mask diagnostic video / 遮挡区域测试视频** to produce a black video
 whose blue pixels are the exact final region that normal output would blur.
 Source pixels, audio, boxes, IDs, and labels are excluded.
-
-Progress is one monotonic percentage across analysis, per-track stabilization,
-final scene-mask stabilization, and render/encode. SAM logs include model
-initialization time, device, video metadata, scenes, corrections, prompts,
-accepted/fallback masks, reverse backfill, memory resets, temporary-storage
-peak, pass-specific work counters, whole-job ETA, and per-phase timing.
-
-## SAM mask semantics
-
-Temporal stabilization happens before tracks are merged, then again on the
-identity-free final scene mask:
-
-1. analyze frames and persist bounded proxy-resolution masks;
-2. repair and stabilize each `(scene_id, track_id)`;
-3. apply the selected SAM/geometry combination policy;
-4. merge tracks and stabilize the final scene mask;
-5. reopen the source and render the completed mask sequence.
-
-Combination modes:
-
-- `union` adds current tracker geometry to the SAM contour and is recommended;
-- `intersection` clips the SAM contour to current tracker geometry;
-- `mask-only` renders a valid SAM contour without adding the box.
-
-Sparse, one-dimensional, under-covering, fragmented, empty, missing/non-finite
-score, failed, or drifted SAM masks use the configured geometric fallback in
-every combination mode. Scene cuts clear the
-tracker, SAM memory, reverse cache, and temporal history. Ambiguous crossings
-are not used to seed identity-owned SAM memory.
-
-By default, a newly reliable face can backfill up to 10 frames in the same
-continuous shot. Reverse propagation stops at cuts, real edge entry, implausible
-motion or scale, weak appearance agreement, or overlap with another person.
-Temporary proxy frames, masks, and SQLite metadata have a 4096 MiB hard limit
-by default and are removed on success, failure, or UI cancellation.
 
 ## CLI
 
@@ -188,19 +164,24 @@ by default and are removed on success, failure, or UI cancellation.
 .\.venv\Scripts\blur-face.exe input.mov -o output.mp4 --overwrite
 
 .\.venv\Scripts\blur-face.exe input.mov -o output.mp4 `
-  --mask-engine sam2.1 `
-  --detector yolo `
-  --model yolov11m-face.pt `
-  --segmentation-combine union `
-  --device auto `
+  --mask-engine face-parsing `
+  --detector scrfd `
+  --model models\scrfd_10g_bnkps.onnx `
+  --device cuda `
   --overwrite
 ```
 
 ```bash
 .venv/bin/blur-face input.mov -o output.mp4 --overwrite
 
+# Fast geometric + lightweight offline bidirectional trajectory
+.venv/bin/blur-face input.mov -o output.mp4 --temporal-stabilization --overwrite
+
+# SAM 2.1 (default hiera-small, chunked GPU propagation)
+.venv/bin/blur-face input.mov -o output.mp4 --mask-engine sam2.1 --device cuda --overwrite
+
+# Still images / batch
 .venv/bin/blur-face portrait.jpg -o portrait_blurred.jpg
-.venv/bin/blur-face first.jpg second.png -o blurred-images/
 .venv/bin/blur-face photos/ -o blurred-images/
 ```
 
@@ -208,22 +189,24 @@ Useful defaults:
 
 | Option | Default | Purpose |
 |---|---:|---|
-| `--detector` | `yunet` | `yunet` or explicitly installed `yolo` |
-| `--model` | `face_detection_yunet_2023mar.onnx` | Local YuNet ONNX model |
-| `--thresh` | `0.3` | Detector confidence threshold |
-| `--mask-engine` | `geometric` | `geometric` or `sam2.1` |
-| `--mask-shape` | `rounded-rect` | Geometry and SAM fallback shape |
+| `--detector` | `yunet` | `yunet`, optional `scrfd` (ONNX), or optional `yolo` |
+| `--model` | `face_detection_yunet_2023mar.onnx` | Local detector weight (`.onnx` or `.pt`) |
+| `--detect-max-side` | `960` | Adaptive max side for fast 1080p/4K detection (`0` = native) |
+| `--detect-stride` | `1` | Run detector every N frames (`1`–`15`) |
+| `--thresh` | `0.3` | Primary detector confidence threshold |
+| `--mask-engine` | `geometric` | `geometric`, `face-parsing`, `sam2.1`, or `mediapipe` |
+| `--mask-shape` | `rounded-rect` | Geometry and fallback shape |
 | `--mask-scale` | `1.5` | Geometry and fallback expansion |
 | `--segmentation-combine` | `union` | `union`, `intersection`, or `mask-only` |
-| `--sam-mask-expansion` | `0.12` | SAM contour expansion |
-| `--sam2-model` | `facebook/sam2.1-hiera-base-plus` | SAM directory or model ID |
-| `--sam2-refresh-interval` | `15` | Selected-detector correction interval |
-| `--device` | `auto` | SAM/YOLO device: auto, CPU, CUDA, or MPS |
-| `--[no-]temporal-stabilization` | on | Offline two-pass stabilization |
-| `--backfill-frames` | `10` | Same-scene reverse repair window |
-| `--release-hold-frames` | `5` | Aligned contour transition window |
-| `--scene-cut-sensitivity` | `0.55` | Scene reset sensitivity |
-| `--temporal-storage-limit-mb` | `4096` | Temporary storage hard limit |
+| `--sam-mask-expansion` | `0.12` | Contour expansion fraction |
+| `--sam2-model` | `facebook/sam2.1-hiera-small` | SAM 2.1 checkpoint or local directory |
+| `--face-parsing-model` | `jonathandinu/face-parsing` | Face Parsing checkpoint or local directory |
+| `--device` | `auto` | Compute device: `auto`, `cpu`, `cuda`, or `mps` |
+| `--[no-]temporal-stabilization` | engine-aware | Off (single-pass) for `geometric`; on for contour engines |
+| `--backfill-frames` | `10` | Same-scene reverse prediction window |
+| `--release-hold-frames` | `5` | Forward release / smooth transition window |
+| `--scene-cut-sensitivity` | `0.55` | Scene-cut reset sensitivity |
+| `--lost-buffer` | `15` | Single-pass Kalman hold frames before dropping track |
 | `--mask-preview` | off | Black/blue final-mask diagnostic video |
 
 Run `blur-face --help` for all tracking, blur, encoding, and offline options.

@@ -253,7 +253,7 @@ def build_command(
         "--segmentation-combine",
         str(payload.get("segmentation_combine", "union")),
         "--sam2-model",
-        str(payload.get("sam2_model", "facebook/sam2.1-hiera-base-plus")),
+        str(payload.get("sam2_model", "facebook/sam2.1-hiera-small")),
         "--sam2-refresh-interval",
         str(payload.get("sam2_refresh_interval", 15)),
         "--backfill-frames",
@@ -274,7 +274,7 @@ def build_command(
     if "detect_stride" in payload:
         arguments.extend(["--detect-stride", str(_number(payload, "detect_stride", int))])
     mask_engine = str(payload.get("mask_engine", "geometric"))
-    default_temporal = mask_engine == "sam2.1"
+    default_temporal = mask_engine in {"sam2.1", "face-parsing", "mediapipe"}
     arguments.append(
         "--temporal-stabilization"
         if bool(payload.get("temporal_stabilization", default_temporal))

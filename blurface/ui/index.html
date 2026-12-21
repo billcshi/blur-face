@@ -275,9 +275,9 @@
               <label for="sam2-model" class="label-line"><span data-i18n="sam2Model">SAM 2.1 model</span><span class="help" tabindex="0" data-help="sam2ModelHelp">?</span></label>
               <div class="path-row">
                 <select id="sam2-model">
-                  <option value="facebook/sam2.1-hiera-base-plus" data-i18n="sam2Base">Base+ (recommended)</option>
+                  <option value="facebook/sam2.1-hiera-small" data-i18n="sam2Small">Small (recommended)</option>
                   <option value="facebook/sam2.1-hiera-tiny" data-i18n="sam2Tiny">Tiny (fastest)</option>
-                  <option value="facebook/sam2.1-hiera-small" data-i18n="sam2Small">Small (faster)</option>
+                  <option value="facebook/sam2.1-hiera-base-plus" data-i18n="sam2Base">Base+ (higher detail)</option>
                   <option value="facebook/sam2.1-hiera-large" data-i18n="sam2Large">Large (highest quality)</option>
                 </select>
                 <button id="pick-sam2-model" data-i18n="pickSam2Model">Choose local folder</button>
@@ -419,12 +419,12 @@
         faceParsingModel: "Face Parsing model",
         faceParsingModelHelp: "Hugging Face model ID or local directory for SegFormer/semantic face parsing (default: jonathandinu/face-parsing).",
         privacyPresets: "Privacy presets", standard: "Standard",
-        standardHelp: "Rounded rectangle · adaptive 101–251", strong: "Strong",
-        strongHelp: "Wider coverage · adaptive 151–301", strict: "Strict privacy",
-        strictHelp: "Full rectangle · fixed 301", advanced: "Advanced settings",
+        standardHelp: "Balanced daily video · adaptive blur · 10-frame backfill", strong: "Strong",
+        strongHelp: "Fast motion / 60fps · wider margin · 15-frame backfill", strict: "Strict privacy",
+        strictHelp: "Maximum coverage · fixed heavy blur · 20-frame backfill", advanced: "Advanced settings",
         maskEngine: "Mask mode", geometricEngine: "Fast geometric · YuNet",
         sam2Engine: "SAM 2.1 high quality · YuNet",
-        faceParsingEngine: "Face Parsing (SegFormer GPU) · YuNet",
+        faceParsingEngine: "Face Parsing (SegFormer GPU · recommended) · YuNet",
         mediapipeEngine: "MediaPipe Face Mesh (fast) · YuNet",
         geometricYoloEngine: "Fast geometric · YOLO (AGPL / Enterprise)",
         sam2YoloEngine: "SAM 2.1 high quality · YOLO (AGPL / Enterprise)",
@@ -433,9 +433,9 @@
         combineIntersection: "Intersection",
         combineMaskOnly: "SAM contour only",
         samMaskExpansion: "SAM mask expansion",
-        sam2Model: "SAM 2.1 model", sam2Base: "Base+ (recommended)",
+        sam2Model: "SAM 2.1 model", sam2Base: "Base+ (higher detail)",
         sam2Tiny: "Tiny (fastest)",
-        sam2Small: "Small (faster)", sam2Large: "Large (highest quality)",
+        sam2Small: "Small (recommended)", sam2Large: "Large (highest quality)",
         pickSam2Model: "Choose local folder",
         sam2RefreshInterval: "Detector correction interval",
         device: "Compute device", deviceAuto: "Auto (recommended)",
@@ -516,12 +516,12 @@
         faceParsingModel: "Face Parsing 模型",
         faceParsingModelHelp: "语义人脸分割的 Hugging Face 模型 ID 或本地目录（默认：jonathandinu/face-parsing）。",
         privacyPresets: "隐私预设", standard: "标准",
-        standardHelp: "圆角矩形 · 自适应 101–251", strong: "强力",
-        strongHelp: "更宽覆盖 · 自适应 151–301", strict: "严格隐私",
-        strictHelp: "完整矩形 · 固定 301", advanced: "展开高级参数",
+        standardHelp: "日常手机视频均衡 · 自适应模糊 · 10 帧向前补全", strong: "强力",
+        strongHelp: "快速运动 / 60fps · 更宽覆盖 · 15 帧向前补全", strict: "严格隐私",
+        strictHelp: "最大覆盖 · 固定重度模糊 · 20 帧向前补全", advanced: "展开高级参数",
         maskEngine: "遮挡模式", geometricEngine: "快速几何遮挡 · YuNet",
         sam2Engine: "SAM 2.1 高质量遮挡 · YuNet",
-        faceParsingEngine: "人脸语义分割（SegFormer GPU）· YuNet",
+        faceParsingEngine: "人脸语义分割（SegFormer GPU · 推荐）· YuNet",
         mediapipeEngine: "MediaPipe 人脸网格（极速贴脸）· YuNet",
         geometricYoloEngine: "快速几何遮挡 · YOLO（AGPL / 商业许可）",
         sam2YoloEngine: "SAM 2.1 高质量遮挡 · YOLO（AGPL / 商业许可）",
@@ -530,9 +530,9 @@
         combineIntersection: "交集",
         combineMaskOnly: "仅 SAM 轮廓",
         samMaskExpansion: "SAM 区域膨胀比例",
-        sam2Model: "SAM 2.1 模型", sam2Base: "Base+（推荐）",
+        sam2Model: "SAM 2.1 模型", sam2Base: "Base+（更高细节）",
         sam2Tiny: "Tiny（最快）",
-        sam2Small: "Small（更快）", sam2Large: "Large（最高质量）",
+        sam2Small: "Small（推荐）", sam2Large: "Large（最高质量）",
         pickSam2Model: "选择本地目录",
         sam2RefreshInterval: "检测器校正间隔",
         device: "计算设备", deviceAuto: "自动（推荐）",
@@ -635,9 +635,18 @@
       });
     });
     const presets = {
-      standard: { shape: "rounded-rect", strategy: "adaptive", min: 101, max: 251, scale: 1.5 },
-      strong: { shape: "rounded-rect", strategy: "adaptive", min: 151, max: 301, scale: 1.65 },
-      strict: { shape: "rectangle", strategy: "fixed", min: 301, max: 301, scale: 1.5 }
+      standard: {
+        shape: "rounded-rect", strategy: "adaptive", min: 101, max: 251, scale: 1.5,
+        combine: "union", expansion: 0.12, backfill: 10, release: 5
+      },
+      strong: {
+        shape: "rounded-rect", strategy: "adaptive", min: 151, max: 301, scale: 1.65,
+        combine: "union", expansion: 0.18, backfill: 15, release: 8
+      },
+      strict: {
+        shape: "rectangle", strategy: "fixed", min: 301, max: 301, scale: 1.6,
+        combine: "union", expansion: 0.22, backfill: 20, release: 10
+      }
     };
 
     async function api(path, options = {}) {
@@ -663,12 +672,19 @@
       $("kernel-min").value = p.min;
       $("kernel-max").value = p.max;
       $("mask-scale").value = p.scale;
+      $("segmentation-combine").value = p.combine;
+      $("sam-mask-expansion").value = p.expansion;
+      $("backfill-frames").value = p.backfill;
+      $("release-hold-frames").value = p.release;
       document.querySelectorAll(".preset").forEach(x => x.classList.toggle("active", x.dataset.preset === name));
     }
     document.querySelectorAll(".preset").forEach(button => {
       button.addEventListener("click", () => applyPreset(button.dataset.preset));
     });
-    ["mask-shape", "blur-strategy", "kernel-min", "kernel-max", "mask-scale"].forEach(id => {
+    [
+      "mask-shape", "blur-strategy", "kernel-min", "kernel-max", "mask-scale",
+      "segmentation-combine", "sam-mask-expansion", "backfill-frames", "release-hold-frames"
+    ].forEach(id => {
       $(id).addEventListener("change", () => document.querySelectorAll(".preset").forEach(x => x.classList.remove("active")));
     });
     function selectedDetector() {
@@ -784,10 +800,9 @@
       updateMediaOptions();
     }
     $("mask-engine").addEventListener("change", () => {
-      $("temporal-stabilization").checked = selectedMaskEngine() === "sam2.1";
+      $("temporal-stabilization").checked = selectedMaskEngine() !== "geometric";
       updateEngineOptions();
       updateDetectorModels();
-      document.querySelectorAll(".preset").forEach(x => x.classList.remove("active"));
     });
     $("detector").addEventListener("change", () => {
       updateDetectorModels();
