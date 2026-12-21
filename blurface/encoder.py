@@ -171,7 +171,7 @@ class FFmpegEncoder:
     def __enter__(self) -> FFmpegEncoder:  # noqa: PYI034 - Python 3.10 support
         return self
 
-    def write(self, data: bytes) -> None:
+    def write(self, data: bytes | bytearray | memoryview) -> None:
         if self._closed or self.proc.stdin is None:
             raise EncoderError("cannot write to a closed encoder")
         try:

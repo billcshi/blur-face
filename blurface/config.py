@@ -26,6 +26,8 @@ class AppConfig:
     model: str = "face_detection_yunet_2023mar.onnx"
     threshold: float = 0.3
     time_thresholds: tuple[tuple[float, float], ...] = ()
+    detect_max_side: int = 960
+    detect_stride: int = 1
     mask_scale: float = 1.5
     mask_shape: str = "rounded-rect"
     mask_engine: str = "geometric"
@@ -33,7 +35,7 @@ class AppConfig:
     segmentation_combine: str = "union"
     sam2_model: str = "facebook/sam2.1-hiera-base-plus"
     sam2_refresh_interval: int = 15
-    temporal_stabilization: bool = True
+    temporal_stabilization: bool | None = None
     backfill_frames: int = 10
     release_hold_frames: int = 5
     scene_cut_sensitivity: float = 0.55
@@ -47,17 +49,19 @@ class AppConfig:
     debug: bool = False
     mask_preview: bool = False
     profile: bool = False
-    lost_buffer: int = 180
+    lost_buffer: int = 15
     smooth: float = 0.7
-    preset: str = "quality"
     min_face_size: int = 30
     max_face_height_ratio: float = 1.0
-    flow_max_points: int = 50
-    flow_min_confirmations: int = 3
-    flow_max_missed: int = 0
-    flow_enabled: bool = True
     use_nvenc: bool = True
     offline: bool = False
+
+    @property
+    def use_temporal_stabilization(self) -> bool:
+        """Default on for SAM 2.1, off (fast single-pass) for geometric."""
+        if self.temporal_stabilization is not None:
+            return bool(self.temporal_stabilization)
+        return self.mask_engine == "sam2.1"
 
     def validate(self) -> AppConfig:
         if not self.input:
@@ -82,6 +86,10 @@ class AppConfig:
                 raise ConfigError("--time-thresh seconds must be non-negative")
             if not 0.0 <= threshold <= 1.0:
                 raise ConfigError("--time-thresh values must be between 0 and 1")
+        if self.detect_max_side < 0 or (0 < self.detect_max_side < 160):
+            raise ConfigError("--detect-max-side must be 0 or at least 160")
+        if self.detect_stride < 1 or self.detect_stride > 15:
+            raise ConfigError("--detect-stride must be between 1 and 15")
         if self.mask_scale < 1.0:
             raise ConfigError("--mask-scale must be at least 1")
         if self.mask_shape not in {"rounded-rect", "rectangle", "ellipse"}:
@@ -98,8 +106,8 @@ class AppConfig:
             raise ConfigError("--sam2-refresh-interval must be positive")
         if not 0 <= self.backfill_frames <= 60:
             raise ConfigError("--backfill-frames must be between 0 and 60")
-        if not 0 <= self.release_hold_frames <= 12:
-            raise ConfigError("--release-hold-frames must be between 0 and 12")
+        if not 0 <= self.release_hold_frames <= 30:
+            raise ConfigError("--release-hold-frames must be between 0 and 30")
         if not 0.0 <= self.scene_cut_sensitivity <= 1.0:
             raise ConfigError(
                 "--scene-cut-sensitivity must be between 0 and 1"
@@ -145,27 +153,16 @@ class AppConfig:
             raise ConfigError("--lost-buffer cannot be negative")
         if not 0.0 <= self.smooth <= 1.0:
             raise ConfigError("--smooth must be between 0 and 1")
-        if self.preset not in {"quality", "fast"}:
-            raise ConfigError("--preset must be quality or fast")
         if self.min_face_size < 1:
             raise ConfigError("--min-face-size must be at least 1")
         if not 0.0 < self.max_face_height_ratio <= 1.0:
             raise ConfigError("--max-face-height-ratio must be in (0, 1]")
-        if self.flow_max_points < 5:
-            raise ConfigError("--flow-max-points must be at least 5")
-        if self.flow_min_confirmations < 1:
-            raise ConfigError("--flow-min-confirmations must be at least 1")
-        if self.flow_max_missed < 0:
-            raise ConfigError("--flow-max-missed cannot be negative")
         return self
 
     def blur_kernel_for(self, confidence: float, threshold: float) -> int:
         """Map detector confidence to an odd kernel within the configured range."""
         if self.blur_strategy == "fixed":
             return self._odd_kernel(self.blur_kernel)
-        # Confidence above 0.85 is already a strong face detection. Saturating
-        # there lets normal high-confidence faces receive the full privacy
-        # kernel instead of reserving it for the practically unreachable 1.0.
         saturation = max(threshold, 0.85)
         if threshold >= saturation:
             ratio = 1.0
@@ -191,10 +188,6 @@ class AppConfig:
         if height <= 0 or width <= 0:
             raise ConfigError("frame dimensions must be positive")
         base_kernel = self.blur_kernel_for(confidence, threshold)
-        # UI/CLI kernel values remain a 1080p baseline. Scaling by the short
-        # edge is orientation-independent: 1920x1080 and 1080x1920 retain the
-        # same strength, while high-resolution images and videos do not become
-        # perceptually weaker merely because they contain more pixels.
         resolution_scale = max(
             1.0, min(height, width) / BLUR_REFERENCE_SHORT_EDGE
         )

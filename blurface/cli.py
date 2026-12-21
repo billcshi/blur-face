@@ -198,6 +198,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--thresh", type=float, default=0.3)
     parser.add_argument("--time-thresh", type=parse_time_thresh, default=())
+    parser.add_argument(
+        "--detect-max-side",
+        type=int,
+        default=960,
+        help="Max image side for detection (0 keeps native resolution; default: 960)",
+    )
+    parser.add_argument(
+        "--detect-stride",
+        type=int,
+        default=1,
+        help="Run detector every N frames (default: 1)",
+    )
     parser.add_argument("--mask-scale", type=float, default=1.5)
     parser.add_argument(
         "--mask-shape",
@@ -235,28 +247,28 @@ def build_parser() -> argparse.ArgumentParser:
         "--sam2-refresh-interval",
         type=int,
         default=15,
-        help="Face-detector correction interval for SAM tracking (default: 15)",
+        help="Keyframe box-prompt interval inside SAM 2.1 chunks (default: 15)",
     )
     parser.add_argument(
         "--temporal-stabilization",
         action=argparse.BooleanOptionalAction,
-        default=True,
+        default=None,
         help=(
-            "Offline bidirectional mask stabilization for segmentation engines "
-            "(slower; uses bounded temporary storage)"
+            "Offline two-pass bidirectional trajectory & mask stabilization "
+            "(default: on for sam2.1, off/single-pass for geometric)"
         ),
     )
     parser.add_argument(
         "--backfill-frames",
         type=int,
         default=10,
-        help="Maximum same-scene reverse repair window (default: 10)",
+        help="Maximum same-scene reverse prediction window (default: 10)",
     )
     parser.add_argument(
         "--release-hold-frames",
         type=int,
         default=5,
-        help="Frames to blend aligned mask changes and geometry (default: 5)",
+        help="Frames to hold/blend masks after a face disappears (default: 5)",
     )
     parser.add_argument(
         "--scene-cut-sensitivity",
@@ -292,13 +304,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--device",
         choices=("auto", "cpu", "cuda", "mps"),
         default="auto",
-        help="SAM compute device; auto uses CUDA when available, otherwise CPU",
+        help="Compute device; auto uses CUDA when available, otherwise CPU",
     )
     parser.add_argument(
         "--temporal-storage-limit-mb",
         type=int,
         default=4096,
-        help="Maximum temporary storage for two-pass masks (default: 4096 MiB)",
+        help="Maximum temporary storage limit in MiB (default: 4096)",
     )
     parser.add_argument(
         "--ffmpeg",
@@ -322,9 +334,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--profile", action="store_true")
-    parser.add_argument("--lost-buffer", type=int, default=180)
+    parser.add_argument("--lost-buffer", type=int, default=15)
     parser.add_argument("--smooth", type=float, default=0.7)
-    parser.add_argument("--preset", choices=("quality", "fast"), default="quality")
     parser.add_argument(
         "--min-face-size",
         type=int,
@@ -337,10 +348,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=1.0,
         help="Maximum face height as a fraction of frame height (default: 1.0)",
     )
-    parser.add_argument("--flow-max-points", type=int, default=50)
-    parser.add_argument("--flow-min-confirmations", type=int, default=3)
-    parser.add_argument("--flow-max-missed", type=int, default=0)
-    parser.add_argument("--no-flow", action="store_true")
     parser.add_argument("--no-nvenc", action="store_true")
     parser.add_argument(
         "--offline",
@@ -551,13 +558,6 @@ def _image_destinations(
 
 
 def _app_config(args, input_path: Path, output_path: Path) -> AppConfig:
-    flow_max_points = args.flow_max_points
-    flow_max_missed = args.flow_max_missed
-    if args.preset == "fast":
-        if flow_max_points == 50:
-            flow_max_points = 20
-        if flow_max_missed == 0:
-            flow_max_missed = 45
     return AppConfig(
         input=input_path,
         output=output_path,
@@ -566,6 +566,8 @@ def _app_config(args, input_path: Path, output_path: Path) -> AppConfig:
         model=args.model,
         threshold=args.thresh,
         time_thresholds=args.time_thresh,
+        detect_max_side=args.detect_max_side,
+        detect_stride=args.detect_stride,
         mask_scale=args.mask_scale,
         mask_shape=args.mask_shape,
         mask_engine=args.mask_engine,
@@ -589,13 +591,8 @@ def _app_config(args, input_path: Path, output_path: Path) -> AppConfig:
         profile=args.profile,
         lost_buffer=args.lost_buffer,
         smooth=args.smooth,
-        preset=args.preset,
         min_face_size=args.min_face_size,
         max_face_height_ratio=args.max_face_height_ratio,
-        flow_max_points=flow_max_points,
-        flow_min_confirmations=args.flow_min_confirmations,
-        flow_max_missed=flow_max_missed,
-        flow_enabled=not args.no_flow,
         use_nvenc=not args.no_nvenc,
         offline=args.offline,
     )

@@ -246,8 +246,6 @@ def build_command(
         str(_number(payload, "blur_kernel_min", int)),
         "--min-face-size",
         str(_number(payload, "min_face_size", int)),
-        "--preset",
-        str(payload.get("preset", "quality")),
         "--mask-engine",
         str(payload.get("mask_engine", "geometric")),
         "--sam-mask-expansion",
@@ -269,9 +267,15 @@ def build_command(
         "--device",
         str(payload.get("device", "auto")),
     ]
+    if "detect_max_side" in payload:
+        arguments.extend(["--detect-max-side", str(_number(payload, "detect_max_side", int))])
+    if "detect_stride" in payload:
+        arguments.extend(["--detect-stride", str(_number(payload, "detect_stride", int))])
+    mask_engine = str(payload.get("mask_engine", "geometric"))
+    default_temporal = mask_engine == "sam2.1"
     arguments.append(
         "--temporal-stabilization"
-        if bool(payload.get("temporal_stabilization", True))
+        if bool(payload.get("temporal_stabilization", default_temporal))
         else "--no-temporal-stabilization"
     )
     if bool(payload.get("mask_preview", False)):

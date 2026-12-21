@@ -1,4 +1,4 @@
-"""Optional SAM 2.1 box-prompted segmentation with privacy-safe output."""
+"""Optional SAM 2.1 image and chunked bidirectional video segmentation."""
 
 from __future__ import annotations
 
@@ -126,7 +126,7 @@ def _clean_sam_mask(
     inner: tuple[int, int, int, int],
     dilation_ratio: float = 0.12,
 ) -> tuple[np.ndarray, tuple[int, int, int, int]]:
-    """Clean and dilate a SAM mask using the supplied scale reference."""
+    """Clean and dilate a SAM mask at the target (typically proxy) resolution."""
     height, width = output_shape
     if height <= 0 or width <= 0:
         raise ValueError("output shape must be positive")
@@ -137,11 +137,11 @@ def _clean_sam_mask(
         raise ValueError("SAM 2.1 mask must contain finite values")
     if not np.isfinite(dilation_ratio) or not 0 <= dilation_ratio <= 0.5:
         raise ValueError("dilation ratio must be between 0 and 0.5")
-    mask = cv2.resize(
-        (mask > 0).astype(np.uint8) * 255,
-        (width, height),
-        interpolation=cv2.INTER_NEAREST,
-    )
+    binary = (mask > 0).astype(np.uint8) * 255
+    if binary.shape != (height, width):
+        mask = cv2.resize(binary, (width, height), interpolation=cv2.INTER_NEAREST)
+    else:
+        mask = binary
 
     ix1, iy1, ix2, iy2 = (int(value) for value in inner)
     ix1, ix2 = sorted((max(0, ix1), min(width, ix2)))
@@ -191,7 +191,7 @@ def build_safe_sam_mask(
 
 
 class Sam2Segmenter:
-    """Use a Transformers SAM 2.1 model with a detector-box prompt."""
+    """Use a Transformers SAM 2.1 model with a detector-box prompt (still images)."""
 
     def __init__(
         self,
@@ -258,9 +258,7 @@ class Sam2Segmenter:
         if masks_array.ndim == 2:
             masks_array = masks_array[np.newaxis, :, :]
         if masks_array.ndim != 3:
-            raise ValueError(
-                f"unexpected SAM 2.1 mask shape: {masks_array.shape}"
-            )
+            raise ValueError(f"unexpected SAM 2.1 mask shape: {masks_array.shape}")
         scores = (
             outputs.iou_scores.detach()
             .to("cpu")
@@ -343,7 +341,7 @@ class Sam2Segmenter:
 
 
 class Sam2VideoSegmenter:
-    """Track detector-seeded objects through streamed frames with SAM 2."""
+    """GPU-friendly SAM 2.1 video segmenter supporting chunked bidirectional & streaming modes."""
 
     def __init__(
         self,
@@ -382,7 +380,7 @@ class Sam2VideoSegmenter:
         self.last_rejections: dict[int, str] = {}
 
     def reset(self) -> None:
-        """Start a fresh correction window and discard stale object memory."""
+        """Start a fresh streaming session and discard stale object memory."""
         dtype = (
             self._torch.bfloat16
             if self.device.type == "cuda"
@@ -401,12 +399,10 @@ class Sam2VideoSegmenter:
 
     @property
     def frame_count(self) -> int:
-        """Number of streamed frames retained by the current scene window."""
         return self._frame_index
 
     @property
     def object_count(self) -> int:
-        """Number of object memories retained by the current session."""
         return self._session.get_obj_num() if self._session is not None else 0
 
     @property
@@ -446,7 +442,6 @@ class Sam2VideoSegmenter:
         return 0
 
     def retained_session_bytes(self) -> int:
-        """Estimate tensors retained by the streaming inference session."""
         if self._session is None:
             return 0
         seen: set[int] = set()
@@ -466,61 +461,38 @@ class Sam2VideoSegmenter:
         self._needs_reseed = True
 
     @staticmethod
-    def _clean_full_mask(
+    def _clean_mask_at_shape(
         predicted: np.ndarray,
+        target_shape: tuple[int, int],
         box: tuple[int, int, int, int] | None,
         dilation_ratio: float,
-        combine: str,
     ) -> np.ndarray:
-        height, width = predicted.shape
+        """Clean and dilate a SAM mask directly at target_shape (proxy resolution)."""
+        height, width = target_shape
         if box is None:
-            if combine != "mask-only":
-                raise ValueError(
-                    "propagated SAM masks require mask-only; apply the "
-                    "combination policy with current tracker geometry"
-                )
             foreground = np.asarray(predicted) > 0
             rows, columns = np.nonzero(foreground)
             if not len(rows):
                 return np.zeros((height, width), dtype=np.uint8)
+            ph, pw = predicted.shape[:2]
             inner = (
-                int(columns.min()),
-                int(rows.min()),
-                int(columns.max()) + 1,
-                int(rows.max()) + 1,
+                int(round(int(columns.min()) * width / pw)),
+                int(round(int(rows.min()) * height / ph)),
+                int(round((int(columns.max()) + 1) * width / pw)),
+                int(round((int(rows.max()) + 1) * height / ph)),
             )
-            # Propagated frames have no detector box to combine with.
-            # Derive the dilation scale from the object mask bounds rather
-            # than the entire video frame, then keep the actual SAM contour.
         else:
             inner = box
-        if box is None:
-            mask, _bounds = _clean_sam_mask(
-                predicted,
-                (height, width),
-                inner,
-                dilation_ratio,
-            )
-            return np.ascontiguousarray(mask, dtype=np.uint8)
-        if combine == "mask-only":
-            mask, _bounds = _clean_sam_mask(
-                predicted,
-                (height, width),
-                inner,
-                dilation_ratio,
-            )
-            return np.ascontiguousarray(mask, dtype=np.uint8)
-        return build_safe_sam_mask(
+        mask, _bounds = _clean_sam_mask(
             predicted,
             (height, width),
             inner,
             dilation_ratio,
-            combine,
         )
+        return np.ascontiguousarray(mask, dtype=np.uint8)
 
     @staticmethod
     def _normalise_mask_batch(masks: Any) -> np.ndarray:
-        """Normalize SAM video masks to [objects, height, width]."""
         values = (
             masks.detach().to("cpu").float().numpy()
             if hasattr(masks, "detach")
@@ -533,14 +505,11 @@ class Sam2VideoSegmenter:
         if values.ndim == 2:
             values = values[None]
         if values.ndim != 3:
-            raise ValueError(
-                f"unexpected SAM 2 video mask shape: {values.shape}"
-            )
+            raise ValueError(f"unexpected SAM 2 video mask shape: {values.shape}")
         return values
 
     @staticmethod
     def _score_rejection(scores: np.ndarray, index: int) -> str | None:
-        """Return why an object score is unsafe, or ``None`` if accepted."""
         if index < 0 or index >= len(scores):
             return "missing_object_score"
         try:
@@ -553,14 +522,167 @@ class Sam2VideoSegmenter:
             return "low_object_score"
         return None
 
+    def _inference_contexts(self):
+        autocast = (
+            self._torch.autocast("cuda", dtype=self._torch.bfloat16)
+            if self.device.type == "cuda"
+            else nullcontext()
+        )
+        backend_context = (
+            self._torch.backends.mkldnn.flags(enabled=False)
+            if self.device.type == "cpu"
+            else nullcontext()
+        )
+        return autocast, backend_context
+
+    def segment_chunk(
+        self,
+        frames_bgr: list[np.ndarray],
+        prompts_by_frame: dict[int, dict[int, tuple[int, int, int, int]]],
+        *,
+        output_shape: tuple[int, int] | None = None,
+        dilation_ratio: float = 0.12,
+        need_reverse: bool = True,
+    ) -> dict[int, dict[int, np.ndarray | None]]:
+        """Run ONE shared SAM 2.1 video session over a single-scene chunk.
+
+        Encodes each frame once for all faces in the chunk, runs forward
+        propagation from the earliest prompted frame, and (when any face first
+        appears mid-chunk) runs a single reverse pass on the same session to
+        backfill earlier frames without re-encoding the chunk per face.
+        """
+        self.last_error = None
+        self.last_rejections = {}
+        if not frames_bgr or not prompts_by_frame:
+            return {}
+        try:
+            src_h, src_w = frames_bgr[0].shape[:2]
+            target_h, target_w = output_shape if output_shape is not None else (src_h, src_w)
+            rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame in frames_bgr]
+            dtype = (
+                self._torch.bfloat16
+                if self.device.type == "cuda"
+                else self._torch.float32
+            )
+            session = self._processor.init_video_session(
+                video=rgb_frames,
+                inference_device=self.device,
+                inference_state_device=self.device,
+                processing_device=self.device,
+                video_storage_device="cpu",
+                max_vision_features_cache_size=len(rgb_frames),
+                dtype=dtype,
+            )
+            # Register all keyframe prompts grouped by local frame index.
+            first_prompt_per_obj: dict[int, int] = {}
+            for local_idx in sorted(prompts_by_frame):
+                frame_prompts = prompts_by_frame[local_idx]
+                if not frame_prompts:
+                    continue
+                obj_ids = list(frame_prompts)
+                boxes = [[list(frame_prompts[oid]) for oid in obj_ids]]
+                self._processor.add_inputs_to_inference_session(
+                    inference_session=session,
+                    frame_idx=int(local_idx),
+                    obj_ids=obj_ids,
+                    input_boxes=boxes,
+                    original_size=(src_h, src_w),
+                )
+                for oid in obj_ids:
+                    if oid not in first_prompt_per_obj:
+                        first_prompt_per_obj[oid] = int(local_idx)
+
+            if not first_prompt_per_obj:
+                return {}
+
+            results: dict[int, dict[int, np.ndarray | None]] = {}
+            autocast, backend_context = self._inference_contexts()
+
+            def _collect(output, *, only_missing: bool = False) -> None:
+                f_idx = int(output.frame_idx)
+                masks = self._processor.post_process_masks(
+                    [output.pred_masks.detach().to("cpu")],
+                    original_sizes=[[target_h, target_w]],
+                    binarize=False,
+                )[0]
+                values = self._normalise_mask_batch(masks)
+                out_ids = [int(v) for v in output.object_ids]
+                if len(out_ids) != len(values):
+                    raise ValueError("SAM 2 video mask/object_id count mismatch")
+                scores = (
+                    output.object_score_logits.detach()
+                    .to("cpu")
+                    .float()
+                    .numpy()
+                    .reshape(-1)
+                )
+                bucket = results.setdefault(f_idx, {})
+                for idx, oid in enumerate(out_ids):
+                    if only_missing and oid in bucket and bucket[oid] is not None:
+                        continue
+                    rejection = self._score_rejection(scores, idx)
+                    if rejection is not None:
+                        self.last_rejections[oid] = rejection
+                        bucket.setdefault(oid, None)
+                        continue
+                    scaled_prompt = None
+                    raw_prompt = prompts_by_frame.get(f_idx, {}).get(oid)
+                    if raw_prompt is not None:
+                        scaled_prompt = (
+                            int(round(raw_prompt[0] * target_w / src_w)),
+                            int(round(raw_prompt[1] * target_h / src_h)),
+                            int(round(raw_prompt[2] * target_w / src_w)),
+                            int(round(raw_prompt[3] * target_h / src_h)),
+                        )
+                    bucket[oid] = self._clean_mask_at_shape(
+                        values[idx],
+                        (target_h, target_w),
+                        scaled_prompt,
+                        dilation_ratio,
+                    )
+
+            earliest = min(first_prompt_per_obj.values())
+            with self._torch.inference_mode(), autocast, backend_context:
+                fwd_outputs = self._model.propagate_in_video_iterator(
+                    inference_session=session,
+                    start_frame_idx=earliest,
+                    max_frame_num_to_track=len(frames_bgr) - earliest,
+                    reverse=False,
+                    show_progress_bar=False,
+                )
+                for output in fwd_outputs:
+                    _collect(output, only_missing=False)
+
+                # If any face first appeared after frame 0 of this chunk, run one
+                # reverse pass on the same session to backfill earlier frames.
+                latest_first = max(first_prompt_per_obj.values())
+                if need_reverse and latest_first > 0:
+                    rev_outputs = self._model.propagate_in_video_iterator(
+                        inference_session=session,
+                        start_frame_idx=latest_first,
+                        max_frame_num_to_track=latest_first + 1,
+                        reverse=True,
+                        show_progress_bar=False,
+                    )
+                    for output in rev_outputs:
+                        _collect(output, only_missing=True)
+
+            return results
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            return {}
+
     def track_frame(
         self,
         frame_bgr: np.ndarray,
         prompts: dict[int, tuple[int, int, int, int]] | None = None,
         dilation_ratio: float = 0.12,
         combine: str = "mask-only",
+        *,
+        output_shape: tuple[int, int] | None = None,
     ) -> dict[int, np.ndarray | None]:
-        """Return full-frame masks keyed by stable tracker ID."""
+        """Stream one frame through SAM 2.1 (used when temporal stabilization is off)."""
+        del combine  # pipeline owns union/intersection combination policy
         self.last_error = None
         self.last_rejections = {}
         prompts = prompts or {}
@@ -578,6 +700,7 @@ class Sam2VideoSegmenter:
                 return {}
 
             height, width = frame_bgr.shape[:2]
+            target_h, target_w = output_shape if output_shape is not None else (height, width)
             if prompts:
                 object_ids = list(prompts)
                 boxes = [[list(prompts[obj_id]) for obj_id in object_ids]]
@@ -595,16 +718,7 @@ class Sam2VideoSegmenter:
                 device=self.device,
                 return_tensors="pt",
             )
-            autocast = (
-                self._torch.autocast("cuda", dtype=self._torch.bfloat16)
-                if self.device.type == "cuda"
-                else nullcontext()
-            )
-            backend_context = (
-                self._torch.backends.mkldnn.flags(enabled=False)
-                if self.device.type == "cpu"
-                else nullcontext()
-            )
+            autocast, backend_context = self._inference_contexts()
             with self._torch.inference_mode(), autocast, backend_context:
                 output = self._model(
                     inference_session=self._session,
@@ -613,19 +727,14 @@ class Sam2VideoSegmenter:
                 )
             masks = self._processor.post_process_masks(
                 [output.pred_masks.detach().to("cpu")],
-                original_sizes=(
-                    inputs.original_sizes.detach().to("cpu")
-                    if hasattr(inputs.original_sizes, "detach")
-                    else inputs.original_sizes
-                ),
+                original_sizes=[[target_h, target_w]],
                 binarize=False,
             )[0]
             masks_array = self._normalise_mask_batch(masks)
             object_ids = list(output.object_ids)
             if len(object_ids) != len(masks_array):
                 raise ValueError(
-                    "SAM 2 video returned a different number of masks "
-                    "than object IDs"
+                    "SAM 2 video returned a different number of masks than object IDs"
                 )
             scores = (
                 output.object_score_logits.detach()
@@ -634,19 +743,30 @@ class Sam2VideoSegmenter:
                 .numpy()
                 .reshape(-1)
             )
-            results = {}
+            results: dict[int, np.ndarray | None] = {}
             for index, obj_id in enumerate(object_ids):
+                numeric_id = int(obj_id)
                 rejection = self._score_rejection(scores, index)
                 if rejection is not None:
-                    numeric_id = int(obj_id)
                     self.last_rejections[numeric_id] = rejection
                     results[numeric_id] = None
                     continue
-                results[int(obj_id)] = self._clean_full_mask(
+                raw_prompt = prompts.get(numeric_id)
+                scaled_prompt = (
+                    (
+                        int(round(raw_prompt[0] * target_w / width)),
+                        int(round(raw_prompt[1] * target_h / height)),
+                        int(round(raw_prompt[2] * target_w / width)),
+                        int(round(raw_prompt[3] * target_h / height)),
+                    )
+                    if raw_prompt is not None
+                    else None
+                )
+                results[numeric_id] = self._clean_mask_at_shape(
                     masks_array[index],
-                    prompts.get(int(obj_id)),
+                    (target_h, target_w),
+                    scaled_prompt,
                     dilation_ratio,
-                    combine,
                 )
             self._frame_index += 1
             self._discard_oversized_session()
@@ -658,104 +778,3 @@ class Sam2VideoSegmenter:
             except Exception:
                 self._session = None
             return {obj_id: None for obj_id in prompts}
-
-    def reverse_propagate(
-        self,
-        frames_bgr: list[np.ndarray],
-        object_id: int,
-        box: tuple[int, int, int, int],
-        dilation_ratio: float = 0.12,
-    ) -> dict[int, np.ndarray]:
-        """Propagate a last-frame prompt backward through a bounded window.
-
-        This uses a separate asynchronous video session, so reverse repair
-        cannot corrupt the live forward memory for the scene.
-        """
-        self.last_error = None
-        if not frames_bgr:
-            return {}
-        try:
-            height, width = frames_bgr[-1].shape[:2]
-            if any(
-                not isinstance(frame, np.ndarray)
-                or frame.shape != frames_bgr[-1].shape
-                for frame in frames_bgr
-            ):
-                raise ValueError("reverse SAM window contains invalid frames")
-            rgb_frames = [
-                cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame in frames_bgr
-            ]
-            dtype = (
-                self._torch.bfloat16
-                if self.device.type == "cuda"
-                else self._torch.float32
-            )
-            session = self._processor.init_video_session(
-                video=rgb_frames,
-                inference_device=self.device,
-                inference_state_device=self.device,
-                processing_device=self.device,
-                video_storage_device="cpu",
-                max_vision_features_cache_size=1,
-                dtype=dtype,
-            )
-            prompt_index = len(frames_bgr) - 1
-            self._processor.add_inputs_to_inference_session(
-                inference_session=session,
-                frame_idx=prompt_index,
-                obj_ids=[int(object_id)],
-                input_boxes=[[list(box)]],
-                original_size=(height, width),
-            )
-            autocast = (
-                self._torch.autocast("cuda", dtype=self._torch.bfloat16)
-                if self.device.type == "cuda"
-                else nullcontext()
-            )
-            backend_context = (
-                self._torch.backends.mkldnn.flags(enabled=False)
-                if self.device.type == "cpu"
-                else nullcontext()
-            )
-            results: dict[int, np.ndarray] = {}
-            with self._torch.inference_mode(), autocast, backend_context:
-                # Materialize the prompted frame into memory before asking the
-                # official iterator to walk in reverse.
-                self._model(inference_session=session, frame_idx=prompt_index)
-                outputs = self._model.propagate_in_video_iterator(
-                    inference_session=session,
-                    start_frame_idx=prompt_index,
-                    max_frame_num_to_track=len(frames_bgr),
-                    reverse=True,
-                    show_progress_bar=False,
-                )
-                for output in outputs:
-                    masks = self._processor.post_process_masks(
-                        [output.pred_masks.detach().to("cpu")],
-                        original_sizes=[[height, width]],
-                        binarize=False,
-                    )[0]
-                    values = self._normalise_mask_batch(masks)
-                    object_ids = [int(value) for value in output.object_ids]
-                    if object_id not in object_ids:
-                        continue
-                    index = object_ids.index(object_id)
-                    scores = (
-                        output.object_score_logits.detach()
-                        .to("cpu")
-                        .float()
-                        .numpy()
-                        .reshape(-1)
-                    )
-                    if self._score_rejection(scores, index) is not None:
-                        continue
-                    results[int(output.frame_idx)] = self._clean_full_mask(
-                        values[index],
-                        None,
-                        dilation_ratio,
-                        "mask-only",
-                    )
-            return results
-        except Exception as exc:
-            self.last_error = f"{type(exc).__name__}: {exc}"
-            return {}

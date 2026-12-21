@@ -250,43 +250,27 @@ class Sam2SegmenterTests(unittest.TestCase):
             with self.assertRaisesRegex(Sam2Error, "install-sam2"):
                 Sam2Segmenter("facebook/sam2.1-hiera-small")
 
-    def test_video_propagation_returns_raw_contour_without_a_new_box(self):
+    def test_video_mask_cleaning_scales_dilation_to_object_at_proxy_shape(self):
         predicted = np.zeros((40, 50), dtype=np.uint8)
         predicted[10:30, 15:35] = 1
-        mask = Sam2VideoSegmenter._clean_full_mask(
+        mask = Sam2VideoSegmenter._clean_mask_at_shape(
             predicted,
+            (40, 50),
             box=None,
             dilation_ratio=0,
-            combine="mask-only",
         )
         self.assertEqual(mask[20, 20], 255)
         self.assertEqual(mask[0, 0], 0)
         self.assertFalse(np.all(mask == 255))
-        # Dilation is scaled to the tracked object, not the full frame.
-        expanded = Sam2VideoSegmenter._clean_full_mask(
+        expanded = Sam2VideoSegmenter._clean_mask_at_shape(
             predicted,
+            (40, 50),
             box=None,
             dilation_ratio=0.12,
-            combine="mask-only",
         )
         self.assertEqual(expanded[0, 0], 0)
         self.assertLess(np.count_nonzero(expanded), expanded.size // 2)
         self.assertTrue(np.any(expanded[8:10, 15:35] == 255))
-
-    def test_video_propagation_rejects_policy_without_current_box(self):
-        predicted = np.zeros((40, 50), dtype=np.uint8)
-        predicted[10:30, 15:35] = 1
-        for combine in ("union", "intersection"):
-            with self.subTest(combine=combine):
-                with self.assertRaisesRegex(
-                    ValueError, "current tracker geometry"
-                ):
-                    Sam2VideoSegmenter._clean_full_mask(
-                        predicted,
-                        box=None,
-                        dilation_ratio=0,
-                        combine=combine,
-                    )
 
     def test_video_multi_object_masks_drop_the_singleton_channel(self):
         masks = np.zeros((3, 1, 40, 50), dtype=np.float32)
@@ -302,7 +286,7 @@ class Sam2SegmenterTests(unittest.TestCase):
                 combine="mask-only",
             )
 
-    def test_reverse_video_api_uses_official_iterator_contract(self):
+    def test_segment_chunk_runs_shared_session_forward_and_reverse_backfill(self):
         class Tensor:
             def __init__(self, values):
                 self.values = np.asarray(values)
@@ -321,31 +305,39 @@ class Sam2SegmenterTests(unittest.TestCase):
 
         class Processor:
             def __init__(self):
+                self.session_calls = 0
                 self.session_options = None
-                self.prompt_options = None
+                self.prompt_calls = []
 
             def init_video_session(self, **kwargs):
+                self.session_calls += 1
                 self.session_options = kwargs
                 return object()
 
             def add_inputs_to_inference_session(self, **kwargs):
-                self.prompt_options = kwargs
+                self.prompt_calls.append(kwargs)
 
-            def post_process_masks(self, *_args, **_kwargs):
-                mask = np.zeros((1, 1, 20, 30), dtype=np.float32)
-                mask[:, :, 5:15, 10:20] = 1
+            def post_process_masks(self, _masks, original_sizes=None, **_kwargs):
+                h, w = original_sizes[0]
+                mask = np.zeros((1, 1, h, w), dtype=np.float32)
+                mask[:, :, h // 4 : (3 * h) // 4, w // 4 : (3 * w) // 4] = 1
                 return [Tensor(mask)]
 
         class Model:
             def __init__(self):
-                self.reverse_options = None
-
-            def __call__(self, **_kwargs):
-                return object()
+                self.calls = []
 
             def propagate_in_video_iterator(self, **kwargs):
-                self.reverse_options = kwargs
-                for frame_index in (2, 1, 0):
+                self.calls.append(kwargs)
+                start = kwargs["start_frame_idx"]
+                count = kwargs["max_frame_num_to_track"]
+                reverse = kwargs["reverse"]
+                indices = (
+                    range(start, max(-1, start - count), -1)
+                    if reverse
+                    else range(start, start + count)
+                )
+                for frame_index in indices:
                     yield SimpleNamespace(
                         frame_idx=frame_index,
                         object_ids=[7],
@@ -366,21 +358,22 @@ class Sam2SegmenterTests(unittest.TestCase):
         segmenter._processor = Processor()
         segmenter._model = Model()
         segmenter.last_error = None
-        frames = [
-            np.zeros((20, 30, 3), dtype=np.uint8) for _ in range(3)
-        ]
-        masks = segmenter.reverse_propagate(
-            frames, 7, (10, 5, 20, 15), dilation_ratio=0
+        segmenter.last_rejections = {}
+        frames = [np.zeros((40, 60, 3), dtype=np.uint8) for _ in range(4)]
+        # Object 7 first appears at local frame 2 -> forward covers [2,3], reverse backfills [1,0]
+        masks = segmenter.segment_chunk(
+            frames,
+            {2: {7: (15, 10, 45, 30)}},
+            output_shape=(20, 30),
+            dilation_ratio=0.0,
+            need_reverse=True,
         )
-        self.assertEqual(set(masks), {0, 1, 2})
-        self.assertTrue(segmenter._model.reverse_options["reverse"])
-        self.assertEqual(
-            segmenter._model.reverse_options["start_frame_idx"], 2
-        )
-        self.assertEqual(
-            segmenter._processor.prompt_options["input_boxes"],
-            [[[10, 5, 20, 15]]],
-        )
+        self.assertEqual(segmenter._processor.session_calls, 1)
+        self.assertEqual(set(masks), {0, 1, 2, 3})
+        self.assertEqual(masks[0][7].shape, (20, 30))
+        self.assertEqual(len(segmenter._model.calls), 2)
+        self.assertFalse(segmenter._model.calls[0]["reverse"])
+        self.assertTrue(segmenter._model.calls[1]["reverse"])
         self.assertIn("video", segmenter._processor.session_options)
 
     def test_video_rejects_low_object_score_before_accepting_mask(self):

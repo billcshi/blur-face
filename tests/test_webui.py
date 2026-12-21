@@ -545,7 +545,7 @@ class WebUiTests(unittest.TestCase):
         self.assertIn('id="backfill-frames"', html)
         self.assertIn('id="release-hold-frames"', html)
         self.assertIn(
-            'id="release-hold-frames" type="number" min="0" max="12" '
+            'id="release-hold-frames" type="number" min="0" max="30" '
             'step="1" value="5"',
             html,
         )
