@@ -267,6 +267,8 @@ def build_command(
         "--device",
         str(payload.get("device", "auto")),
     ]
+    if "face_parsing_model" in payload and str(payload["face_parsing_model"]).strip():
+        arguments.extend(["--face-parsing-model", str(payload["face_parsing_model"])])
     if "detect_max_side" in payload:
         arguments.extend(["--detect-max-side", str(_number(payload, "detect_max_side", int))])
     if "detect_stride" in payload:

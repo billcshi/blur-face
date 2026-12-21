@@ -35,6 +35,7 @@ class AppConfig:
     segmentation_combine: str = "union"
     sam2_model: str = "facebook/sam2.1-hiera-base-plus"
     sam2_refresh_interval: int = 15
+    face_parsing_model: str = "jonathandinu/face-parsing"
     temporal_stabilization: bool | None = None
     backfill_frames: int = 10
     release_hold_frames: int = 5
@@ -58,7 +59,7 @@ class AppConfig:
 
     @property
     def use_temporal_stabilization(self) -> bool:
-        """Default on for SAM 2.1, off (fast single-pass) for geometric."""
+        """Default on for SAM 2.1, off (fast single-pass) for geometric/ROI engines."""
         if self.temporal_stabilization is not None:
             return bool(self.temporal_stabilization)
         return self.mask_engine == "sam2.1"
@@ -72,11 +73,11 @@ class AppConfig:
             raise ConfigError("output already exists; use --overwrite to replace it")
         if not self.model.strip():
             raise ConfigError("--model cannot be empty")
-        if self.detector not in {"yunet", "yolo"}:
-            raise ConfigError("--detector must be yunet or yolo")
+        if self.detector not in {"yunet", "yolo", "scrfd"}:
+            raise ConfigError("--detector must be yunet, yolo, or scrfd")
         model_suffix = Path(self.model).suffix.lower()
-        if self.detector == "yunet" and model_suffix != ".onnx":
-            raise ConfigError("--detector yunet requires an ONNX --model")
+        if self.detector in {"yunet", "scrfd"} and model_suffix != ".onnx":
+            raise ConfigError(f"--detector {self.detector} requires an ONNX --model")
         if self.detector == "yolo" and model_suffix != ".pt":
             raise ConfigError("--detector yolo requires a .pt --model")
         if not 0.0 <= self.threshold <= 1.0:
@@ -96,12 +97,24 @@ class AppConfig:
             raise ConfigError(
                 "--mask-shape must be rounded-rect, rectangle, or ellipse"
             )
-        if self.mask_engine not in {"geometric", "sam2.1"}:
+        if self.mask_engine not in {
+            "geometric",
+            "sam2.1",
+            "face-parsing",
+            "mediapipe",
+        }:
             raise ConfigError(
-                "--mask-engine must be geometric or sam2.1"
+                "--mask-engine must be geometric, sam2.1, face-parsing, or mediapipe"
             )
         if self.mask_engine == "sam2.1" and not self.sam2_model.strip():
             raise ConfigError("--sam2-model is required by --mask-engine sam2.1")
+        if (
+            self.mask_engine == "face-parsing"
+            and not self.face_parsing_model.strip()
+        ):
+            raise ConfigError(
+                "--face-parsing-model is required by --mask-engine face-parsing"
+            )
         if self.sam2_refresh_interval <= 0:
             raise ConfigError("--sam2-refresh-interval must be positive")
         if not 0 <= self.backfill_frames <= 60:

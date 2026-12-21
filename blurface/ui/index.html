@@ -223,6 +223,8 @@
             <select id="mask-engine">
               <option value="geometric" data-i18n="geometricEngine">Fast geometric · YuNet</option>
               <option value="sam2.1" data-i18n="sam2Engine">SAM 2.1 high quality · YuNet</option>
+              <option value="face-parsing" data-i18n="faceParsingEngine">Face Parsing (SegFormer GPU) · YuNet</option>
+              <option value="mediapipe" data-i18n="mediapipeEngine">MediaPipe Face Mesh (fast) · YuNet</option>
             </select>
           </div>
 
@@ -267,6 +269,7 @@
               <div class="path-row">
                 <select id="sam2-model">
                   <option value="facebook/sam2.1-hiera-base-plus" data-i18n="sam2Base">Base+ (recommended)</option>
+                  <option value="facebook/sam2.1-hiera-tiny" data-i18n="sam2Tiny">Tiny (fastest)</option>
                   <option value="facebook/sam2.1-hiera-small" data-i18n="sam2Small">Small (faster)</option>
                   <option value="facebook/sam2.1-hiera-large" data-i18n="sam2Large">Large (highest quality)</option>
                 </select>
@@ -405,6 +408,8 @@
         strictHelp: "Full rectangle · fixed 301", advanced: "Advanced settings",
         maskEngine: "Mask mode", geometricEngine: "Fast geometric · YuNet",
         sam2Engine: "SAM 2.1 high quality · YuNet",
+        faceParsingEngine: "Face Parsing (SegFormer GPU) · YuNet",
+        mediapipeEngine: "MediaPipe Face Mesh (fast) · YuNet",
         geometricYoloEngine: "Fast geometric · YOLO (AGPL / Enterprise)",
         sam2YoloEngine: "SAM 2.1 high quality · YOLO (AGPL / Enterprise)",
         segmentationCombine: "Detector-box combination",
@@ -413,6 +418,7 @@
         combineMaskOnly: "SAM contour only",
         samMaskExpansion: "SAM mask expansion",
         sam2Model: "SAM 2.1 model", sam2Base: "Base+ (recommended)",
+        sam2Tiny: "Tiny (fastest)",
         sam2Small: "Small (faster)", sam2Large: "Large (highest quality)",
         pickSam2Model: "Choose local folder",
         sam2RefreshInterval: "Detector correction interval",
@@ -494,6 +500,8 @@
         strictHelp: "完整矩形 · 固定 301", advanced: "展开高级参数",
         maskEngine: "遮挡模式", geometricEngine: "快速几何遮挡 · YuNet",
         sam2Engine: "SAM 2.1 高质量遮挡 · YuNet",
+        faceParsingEngine: "人脸语义分割（SegFormer GPU）· YuNet",
+        mediapipeEngine: "MediaPipe 人脸网格（极速贴脸）· YuNet",
         geometricYoloEngine: "快速几何遮挡 · YOLO（AGPL / 商业许可）",
         sam2YoloEngine: "SAM 2.1 高质量遮挡 · YOLO（AGPL / 商业许可）",
         segmentationCombine: "与检测框合并方式",
@@ -502,6 +510,7 @@
         combineMaskOnly: "仅 SAM 轮廓",
         samMaskExpansion: "SAM 区域膨胀比例",
         sam2Model: "SAM 2.1 模型", sam2Base: "Base+（推荐）",
+        sam2Tiny: "Tiny（最快）",
         sam2Small: "Small（更快）", sam2Large: "Large（最高质量）",
         pickSam2Model: "选择本地目录",
         sam2RefreshInterval: "检测器校正间隔",
@@ -645,8 +654,11 @@
       return $("mask-engine").value.endsWith("-yolo") ? "yolo" : "yunet";
     }
     function selectedMaskEngine() {
-      return $("mask-engine").value.startsWith("sam2.1")
-        ? "sam2.1" : "geometric";
+      const value = $("mask-engine").value;
+      if (value.startsWith("sam2.1")) return "sam2.1";
+      if (value.startsWith("face-parsing")) return "face-parsing";
+      if (value.startsWith("mediapipe")) return "mediapipe";
+      return "geometric";
     }
     function imageMode() {
       return $("media-type").value === "images";

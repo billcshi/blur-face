@@ -184,17 +184,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--detector",
-        choices=("yunet", "yolo"),
+        choices=("yunet", "yolo", "scrfd"),
         default="yunet",
         help=(
-            "Face detector backend: bundled OpenCV YuNet, or explicitly "
-            "installed optional Ultralytics YOLO"
+            "Face detector backend: bundled OpenCV YuNet, optional SCRFD ONNX, "
+            "or explicitly installed optional Ultralytics YOLO"
         ),
     )
     parser.add_argument(
         "--model",
         default="face_detection_yunet_2023mar.onnx",
-        help="Local detector model (.onnx for YuNet, .pt for YOLO)",
+        help="Local detector model (.onnx for YuNet/SCRFD, .pt for YOLO)",
     )
     parser.add_argument("--thresh", type=float, default=0.3)
     parser.add_argument("--time-thresh", type=parse_time_thresh, default=())
@@ -219,15 +219,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mask-engine",
-        choices=("geometric", "sam2.1"),
+        choices=("geometric", "sam2.1", "face-parsing", "mediapipe"),
         default="geometric",
-        help="Fast geometric coverage or high-quality SAM 2.1",
+        help=(
+            "Masking engine: fast geometric, SAM 2.1, SegFormer face-parsing, "
+            "or MediaPipe Face Mesh"
+        ),
     )
     parser.add_argument(
         "--sam-mask-expansion",
         type=float,
         default=0.12,
-        help="Face-width fraction added around a SAM mask (default: 0.12)",
+        help="Face-width fraction added around a segmentation contour (default: 0.12)",
     )
     parser.add_argument(
         "--segmentation-combine",
@@ -248,6 +251,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=15,
         help="Keyframe box-prompt interval inside SAM 2.1 chunks (default: 15)",
+    )
+    parser.add_argument(
+        "--face-parsing-model",
+        default="jonathandinu/face-parsing",
+        help="Local Transformers directory or Hugging Face ID for --mask-engine face-parsing",
     )
     parser.add_argument(
         "--temporal-stabilization",
@@ -575,6 +583,7 @@ def _app_config(args, input_path: Path, output_path: Path) -> AppConfig:
         segmentation_combine=args.segmentation_combine,
         sam2_model=args.sam2_model,
         sam2_refresh_interval=args.sam2_refresh_interval,
+        face_parsing_model=args.face_parsing_model,
         temporal_stabilization=args.temporal_stabilization,
         backfill_frames=args.backfill_frames,
         release_hold_frames=args.release_hold_frames,

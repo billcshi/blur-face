@@ -116,7 +116,6 @@ class _YoloDetector:
         self.face_class_ids = self._validate_face_model()
         self.device = self._resolve_device(device)
         self.use_half = self.device.startswith("cuda")
-        # Round inference size up to a multiple of 32 for YOLO stride alignment.
         raw_size = max(320, int(max_side)) if max_side > 0 else 1280
         self.imgsz = ((raw_size + 31) // 32) * 32
         load_time = time.time() - t0
@@ -213,6 +212,215 @@ class _YoloDetector:
         return np.empty((0, 5))
 
 
+class _ScrfdDetector:
+    """Run an InsightFace SCRFD ONNX model via ONNX Runtime (GPU/CPU) or OpenCV DNN.
+
+    Supports standard 6-output (scores + bboxes) and 9-output (scores + bboxes +
+    keypoints) SCRFD exports at strides (8, 16, 32) with 2 anchors per cell.
+    Never downloads third-party weights automatically.
+    """
+
+    _STRIDES = (8, 16, 32)
+    _NUM_ANCHORS = 2
+
+    def __init__(
+        self,
+        model_path: str,
+        device: str = "auto",
+        allow_download: bool = True,
+        max_side: int = 640,
+    ):
+        del allow_download
+        t0 = time.time()
+        try:
+            resolved = _resolve_model(model_path, allow_download=False)
+        except FileNotFoundError as exc:
+            raise DetectorError(
+                f"SCRFD ONNX model not found locally: {model_path}. "
+                "Place an SCRFD .onnx model (e.g. scrfd_10g_bnkps.onnx) in models/ "
+                "or pass its local path with --model."
+            ) from exc
+
+        self._session = None
+        self._input_name: str | None = None
+        self._output_names: list[str] = []
+        self._cv_net = None
+        self._anchor_cache: dict[tuple[int, int, int], np.ndarray] = {}
+        self._static_size: tuple[int, int] | None = None
+        self.max_side = max(320, int(max_side)) if max_side > 0 else 640
+        self.nms_threshold = 0.4
+
+        try:
+            import onnxruntime as ort
+        except ImportError:
+            ort = None
+
+        if ort is not None:
+            providers = self._ort_providers(ort, device)
+            self._session = ort.InferenceSession(resolved, providers=providers)
+            active = self._session.get_providers()
+            self.device = (
+                "cuda"
+                if "CUDAExecutionProvider" in active
+                else "mps"
+                if "CoreMLExecutionProvider" in active
+                else "cpu"
+            )
+            inp = self._session.get_inputs()[0]
+            self._input_name = inp.name
+            self._output_names = [out.name for out in self._session.get_outputs()]
+            shape = inp.shape
+            if (
+                len(shape) == 4
+                and isinstance(shape[2], int)
+                and isinstance(shape[3], int)
+                and shape[2] > 0
+                and shape[3] > 0
+            ):
+                self._static_size = (int(shape[3]), int(shape[2]))
+            backend_label = f"ONNX Runtime ({self.device})"
+        else:
+            try:
+                self._cv_net = cv2.dnn.readNetFromONNX(resolved)
+                self._output_names = list(self._cv_net.getUnconnectedOutLayersNames())
+            except cv2.error as exc:
+                raise DetectorError(
+                    f"unable to load SCRFD ONNX model {resolved}: {exc}. "
+                    "Install onnxruntime or onnxruntime-gpu for best performance."
+                ) from exc
+            self.device = "cpu"
+            backend_label = "OpenCV DNN (cpu)"
+
+        load_time = time.time() - t0
+        print(f"Loaded SCRFD ONNX {resolved} ({load_time:.1f}s, {backend_label})")
+
+    @staticmethod
+    def _ort_providers(ort, device: str) -> list[str]:
+        available = set(ort.get_available_providers())
+        req = str(device).strip().lower()
+        providers: list[str] = []
+        if req in {"auto", "cuda"} or req.startswith("cuda:"):
+            if "CUDAExecutionProvider" in available:
+                providers.append("CUDAExecutionProvider")
+            elif req != "auto":
+                print("[WARN] Requested CUDA is unavailable for SCRFD; using CPU")
+        if req in {"auto", "mps"} and "CoreMLExecutionProvider" in available:
+            providers.append("CoreMLExecutionProvider")
+        providers.append("CPUExecutionProvider")
+        return providers
+
+    def _anchors_for(self, feat_h: int, feat_w: int, stride: int) -> np.ndarray:
+        key = (feat_h, feat_w, stride)
+        cached = self._anchor_cache.get(key)
+        if cached is not None:
+            return cached
+        ys, xs = np.mgrid[:feat_h, :feat_w]
+        centers = np.stack((xs, ys), axis=-1).reshape(-1, 2).astype(np.float32) * stride
+        centers = np.repeat(centers, self._NUM_ANCHORS, axis=0)
+        self._anchor_cache[key] = centers
+        return centers
+
+    def _input_dimensions(self, width: int, height: int) -> tuple[int, int]:
+        if self._static_size is not None:
+            return self._static_size
+        target = min(self.max_side, 640)
+        return target, target
+
+    def detect(self, frame, conf: float = 0.2):
+        """Return (N, 5) rows of [x1,y1,x2,y2,confidence], or empty."""
+        if not isinstance(frame, np.ndarray) or frame.ndim != 3:
+            raise ValueError("detector frame must be a BGR image")
+        height, width = frame.shape[:2]
+        if height <= 0 or width <= 0:
+            return np.empty((0, 5))
+
+        in_w, in_h = self._input_dimensions(width, height)
+        im_ratio = height / width
+        model_ratio = in_h / in_w
+        if im_ratio > model_ratio:
+            new_h = in_h
+            new_w = max(1, int(round(new_h / im_ratio)))
+        else:
+            new_w = in_w
+            new_h = max(1, int(round(new_w * im_ratio)))
+        det_scale = new_h / height
+
+        resized = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+        canvas = np.zeros((in_h, in_w, 3), dtype=np.uint8)
+        canvas[:new_h, :new_w] = resized
+
+        blob = cv2.dnn.blobFromImage(
+            canvas,
+            scalefactor=1.0 / 128.0,
+            size=(in_w, in_h),
+            mean=(127.5, 127.5, 127.5),
+            swapRB=True,
+        )
+        if self._session is not None:
+            outputs = self._session.run(self._output_names, {self._input_name: blob})
+        else:
+            self._cv_net.setInput(blob)
+            outputs = self._cv_net.forward(self._output_names)
+
+        return self._decode_outputs(outputs, in_h, in_w, det_scale, float(conf))
+
+    def _decode_outputs(
+        self,
+        outputs,
+        in_h: int,
+        in_w: int,
+        det_scale: float,
+        conf: float,
+    ) -> np.ndarray:
+        fmc = len(self._STRIDES)
+        if len(outputs) not in {fmc * 2, fmc * 3}:
+            raise DetectorError(
+                f"unexpected SCRFD ONNX output count: {len(outputs)} (expected 6 or 9)"
+            )
+        all_boxes: list[np.ndarray] = []
+        all_scores: list[np.ndarray] = []
+
+        for idx, stride in enumerate(self._STRIDES):
+            scores = np.asarray(outputs[idx], dtype=np.float32).reshape(-1)
+            bbox_preds = np.asarray(outputs[idx + fmc], dtype=np.float32).reshape(-1, 4) * stride
+            feat_h = in_h // stride
+            feat_w = in_w // stride
+            anchors = self._anchors_for(feat_h, feat_w, stride)
+            if len(scores) != len(anchors) or len(bbox_preds) != len(anchors):
+                continue
+            keep = np.flatnonzero(scores >= conf)
+            if not len(keep):
+                continue
+            selected_anchors = anchors[keep]
+            deltas = bbox_preds[keep]
+            x1 = (selected_anchors[:, 0] - deltas[:, 0]) / det_scale
+            y1 = (selected_anchors[:, 1] - deltas[:, 1]) / det_scale
+            x2 = (selected_anchors[:, 0] + deltas[:, 2]) / det_scale
+            y2 = (selected_anchors[:, 1] + deltas[:, 3]) / det_scale
+            all_boxes.append(np.stack((x1, y1, x2, y2), axis=-1))
+            all_scores.append(scores[keep])
+
+        if not all_boxes:
+            return np.empty((0, 5))
+
+        boxes = np.concatenate(all_boxes, axis=0)
+        scores = np.concatenate(all_scores, axis=0)
+        xywh = [
+            [float(b[0]), float(b[1]), float(max(0.0, b[2] - b[0])), float(max(0.0, b[3] - b[1]))]
+            for b in boxes
+        ]
+        indices = cv2.dnn.NMSBoxes(
+            xywh, scores.tolist(), score_threshold=conf, nms_threshold=self.nms_threshold
+        )
+        if indices is None or len(indices) == 0:
+            return np.empty((0, 5))
+        flat = np.asarray(indices).reshape(-1)
+        return np.concatenate(
+            (boxes[flat].astype(float), scores[flat].reshape(-1, 1).astype(float)),
+            axis=1,
+        )
+
+
 class FaceDetector:
     """Dispatch to the detector backend chosen explicitly in configuration."""
 
@@ -227,6 +435,7 @@ class FaceDetector:
         implementations = {
             "yunet": _YuNetDetector,
             "yolo": _YoloDetector,
+            "scrfd": _ScrfdDetector,
         }
         try:
             implementation = implementations[backend]
