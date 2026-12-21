@@ -245,18 +245,25 @@
             <summary data-i18n="advanced">Advanced settings</summary>
             <div class="advanced-content">
             <div class="settings">
-            <div class="field span-2">
+            <div class="field">
+              <label for="detector" class="label-line"><span data-i18n="detectorLabel">Face detector</span><span class="help" tabindex="0" data-help="detectorHelp">?</span></label>
+              <select id="detector">
+                <option value="yunet" data-i18n="detectorYunet">YuNet (MIT default)</option>
+                <option value="scrfd" data-i18n="detectorScrfd">SCRFD (ONNX · GPU/CPU)</option>
+              </select>
+            </div>
+            <div class="field">
               <label for="model" class="label-line"><span data-i18n="modelLabel">Detector model</span><span class="help" tabindex="0" data-help="modelHelp">?</span></label>
               <div class="path-row">
                 <select id="model"><option value="face_detection_yunet_2023mar.onnx" data-i18n="modelsLoading">Loading local models…</option></select>
                 <button id="pick-model" data-i18n="pickModel">Choose model</button>
               </div>
             </div>
-            <div class="field sam2-option hidden">
-              <label for="sam-mask-expansion" class="label-line"><span data-i18n="samMaskExpansion">SAM mask expansion</span><span class="help" tabindex="0" data-help="samMaskExpansionHelp">?</span></label>
+            <div class="field contour-option hidden">
+              <label for="sam-mask-expansion" class="label-line"><span data-i18n="samMaskExpansion">Contour expansion</span><span class="help" tabindex="0" data-help="samMaskExpansionHelp">?</span></label>
               <input id="sam-mask-expansion" type="number" min="0" max="0.5" step="0.01" value="0.12">
             </div>
-            <div class="field sam2-option hidden">
+            <div class="field contour-option hidden">
               <label for="segmentation-combine" class="label-line"><span data-i18n="segmentationCombine">Detector-box combination</span><span class="help" tabindex="0" data-help="segmentationCombineHelp">?</span></label>
               <select id="segmentation-combine">
                 <option value="union" data-i18n="combineUnion">Union (recommended)</option>
@@ -275,6 +282,10 @@
                 </select>
                 <button id="pick-sam2-model" data-i18n="pickSam2Model">Choose local folder</button>
               </div>
+            </div>
+            <div class="field span-2 face-parsing-option hidden">
+              <label for="face-parsing-model" class="label-line"><span data-i18n="faceParsingModel">Face Parsing model</span><span class="help" tabindex="0" data-help="faceParsingModelHelp">?</span></label>
+              <input id="face-parsing-model" value="jonathandinu/face-parsing">
             </div>
             <div class="field sam2-option video-only hidden">
               <label for="sam2-refresh-interval" class="label-line"><span data-i18n="sam2RefreshInterval">Detector correction interval</span><span class="help" tabindex="0" data-help="sam2RefreshIntervalHelp">?</span></label>
@@ -347,7 +358,7 @@
             <div class="switches">
               <label class="check"><input id="mask-preview" type="checkbox"><span data-i18n="maskPreview">Mask diagnostic video</span><span class="help" tabindex="0" data-help="maskPreviewHelp">?</span></label>
               <label class="check"><input id="overwrite" type="checkbox" checked><span data-i18n="overwrite">Allow atomic overwrite</span><span class="help" tabindex="0" data-help="overwriteHelp">?</span></label>
-              <label class="check sam2-option hidden"><input id="offline" type="checkbox"><span data-i18n="offline">Require offline SAM model</span><span class="help" tabindex="0" data-help="offlineHelp">?</span></label>
+              <label class="check hf-option hidden"><input id="offline" type="checkbox"><span data-i18n="offline">Require offline model cache</span><span class="help" tabindex="0" data-help="offlineHelp">?</span></label>
               <label class="check video-only"><input id="no-nvenc" type="checkbox"><span data-i18n="noNvenc">Disable NVENC</span><span class="help" tabindex="0" data-help="noNvencHelp">?</span></label>
             </div>
             </div>
@@ -401,7 +412,12 @@
         imageInputLabel: "Input images", imageInputPlaceholder: "Choose one or more local images", pickImages: "Choose images",
         imageOutputLabel: "Output folder", imageOutputPlaceholder: "Folder for anonymized images", pickImageOutput: "Choose folder",
         imageSettingsHelp: "Choose local images and a privacy level. One detector/model instance is reused for the batch.",
+        detectorLabel: "Face detector", detectorYunet: "YuNet (MIT default)",
+        detectorScrfd: "SCRFD (ONNX · GPU/CPU)",
+        detectorHelp: "Choose the face detector backend. YuNet is bundled and MIT-licensed; SCRFD uses a local InsightFace ONNX weight (e.g. scrfd_10g_bnkps.onnx) with GPU/CPU acceleration.",
         modelLabel: "Detector model", modelsLoading: "Loading local models…", pickModel: "Choose model",
+        faceParsingModel: "Face Parsing model",
+        faceParsingModelHelp: "Hugging Face model ID or local directory for SegFormer/semantic face parsing (default: jonathandinu/face-parsing).",
         privacyPresets: "Privacy presets", standard: "Standard",
         standardHelp: "Rounded rectangle · adaptive 101–251", strong: "Strong",
         strongHelp: "Wider coverage · adaptive 151–301", strict: "Strict privacy",
@@ -493,7 +509,12 @@
         imageInputLabel: "输入图片", imageInputPlaceholder: "选择一张或多张本机图片", pickImages: "选择图片",
         imageOutputLabel: "输出文件夹", imageOutputPlaceholder: "匿名化图片的输出目录", pickImageOutput: "选择文件夹",
         imageSettingsHelp: "选择本机图片和隐私强度；整批任务复用同一个检测器和模型实例。",
+        detectorLabel: "人脸检测器", detectorYunet: "YuNet（MIT 默认）",
+        detectorScrfd: "SCRFD（ONNX · GPU/CPU）",
+        detectorHelp: "选择人脸检测后端。YuNet 为内置 MIT 模型；SCRFD 需选择本地 InsightFace ONNX 权重（如 scrfd_10g_bnkps.onnx），支持 GPU/CPU 加速。",
         modelLabel: "检测模型", modelsLoading: "正在读取本地模型…", pickModel: "选择模型",
+        faceParsingModel: "Face Parsing 模型",
+        faceParsingModelHelp: "语义人脸分割的 Hugging Face 模型 ID 或本地目录（默认：jonathandinu/face-parsing）。",
         privacyPresets: "隐私预设", standard: "标准",
         standardHelp: "圆角矩形 · 自适应 101–251", strong: "强力",
         strongHelp: "更宽覆盖 · 自适应 151–301", strict: "严格隐私",
@@ -651,7 +672,8 @@
       $(id).addEventListener("change", () => document.querySelectorAll(".preset").forEach(x => x.classList.remove("active")));
     });
     function selectedDetector() {
-      return $("mask-engine").value.endsWith("-yolo") ? "yolo" : "yunet";
+      if ($("mask-engine").value.endsWith("-yolo")) return "yolo";
+      return $("detector").value;
     }
     function selectedMaskEngine() {
       const value = $("mask-engine").value;
@@ -731,17 +753,31 @@
     }
     function updateEngineOptions() {
       const engine = selectedMaskEngine();
+      const detector = selectedDetector();
       const sam2 = engine === "sam2.1";
+      const faceParsing = engine === "face-parsing";
+      const contour = sam2 || faceParsing || engine === "mediapipe";
+      const hfModel = sam2 || faceParsing;
+      $("detector").disabled = $("mask-engine").value.endsWith("-yolo");
       document.querySelectorAll(".sam2-option").forEach(node => {
         node.classList.toggle(
           "hidden", !sam2 || (imageMode() && node.classList.contains("video-only"))
         );
       });
+      document.querySelectorAll(".contour-option").forEach(node => {
+        node.classList.toggle("hidden", !contour);
+      });
+      document.querySelectorAll(".face-parsing-option").forEach(node => {
+        node.classList.toggle("hidden", !faceParsing);
+      });
+      document.querySelectorAll(".hf-option").forEach(node => {
+        node.classList.toggle("hidden", !hfModel);
+      });
       const temporal = !imageMode() && $("temporal-stabilization").checked;
       document.querySelectorAll(".temporal-option").forEach(node => {
         node.classList.toggle("hidden", !temporal);
       });
-      const accelerated = sam2 || selectedDetector() === "yolo";
+      const accelerated = sam2 || faceParsing || detector === "yolo" || detector === "scrfd";
       document.querySelectorAll(".accelerated-option").forEach(node => {
         node.classList.toggle("hidden", !accelerated);
       });
@@ -752,6 +788,9 @@
       updateEngineOptions();
       updateDetectorModels();
       document.querySelectorAll(".preset").forEach(x => x.classList.remove("active"));
+    });
+    $("detector").addEventListener("change", () => {
+      updateDetectorModels();
     });
     $("temporal-stabilization").addEventListener("change", updateEngineOptions);
     $("media-type").addEventListener("change", () => {
@@ -787,12 +826,18 @@
       if (selected) $("model").value = path;
     }
     function updateDetectorModels() {
-      const yolo = selectedDetector() === "yolo";
+      const detector = selectedDetector();
+      const yolo = detector === "yolo";
+      const scrfd = detector === "scrfd";
       const models = yolo ? localYoloModels : localYuNetModels;
       $("model").replaceChildren();
       if (!models.length) {
         addModelOption(
-          yolo ? "yolov11m-face.pt" : "face_detection_yunet_2023mar.onnx",
+          yolo
+            ? "yolov11m-face.pt"
+            : scrfd
+              ? "scrfd_10g_bnkps.onnx"
+              : "face_detection_yunet_2023mar.onnx",
           true
         );
         $("model").options[0].dataset.i18n = yolo ? "noYoloModels" : "noModels";
@@ -801,7 +846,9 @@
         models.forEach(path => addModelOption(path));
         const preferredPattern = yolo
           ? /yolov11m-face\.pt$/i
-          : /face_detection_yunet_2023mar\.onnx$/i;
+          : scrfd
+            ? /(scrfd|det_.*g).*\.onnx$/i
+            : /face_detection_yunet_2023mar\.onnx$/i;
         $("model").value = models.find(path => preferredPattern.test(path)) || models[0];
       }
       updateEngineOptions();
@@ -899,6 +946,7 @@
         segmentation_combine: $("segmentation-combine").value,
         sam2_model: $("sam2-model").value,
         sam2_refresh_interval: Number($("sam2-refresh-interval").value),
+        face_parsing_model: $("face-parsing-model").value.trim(),
         temporal_stabilization: $("temporal-stabilization").checked,
         mask_preview: $("mask-preview").checked,
         backfill_frames: Number($("backfill-frames").value),
