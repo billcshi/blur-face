@@ -98,14 +98,22 @@ class ScrfdDetectorTests(unittest.TestCase):
         np.testing.assert_allclose(result[0, :4], [128.0, 96.0, 192.0, 160.0], atol=1.0)
         self.assertAlmostEqual(float(result[0, 4]), 0.92, places=2)
 
-    def test_scrfd_never_downloads_missing_weight(self):
+    def test_scrfd_forwards_allow_download_and_respects_offline(self):
         with patch(
             "blurface.detector.resolve_model",
             side_effect=FileNotFoundError("missing"),
         ) as resolve:
-            with self.assertRaisesRegex(DetectorError, "SCRFD ONNX model not found"):
-                FaceDetector("scrfd_10g.onnx", backend="scrfd", allow_download=True)
-        resolve.assert_called_once_with("scrfd_10g.onnx", allow_download=False)
+            with self.assertRaisesRegex(DetectorError, "SCRFD ONNX model unavailable"):
+                FaceDetector("scrfd_10g_bnkps.onnx", backend="scrfd", allow_download=False)
+        resolve.assert_called_once_with("scrfd_10g_bnkps.onnx", allow_download=False)
+
+        with patch(
+            "blurface.detector.resolve_model",
+            side_effect=FileNotFoundError("missing"),
+        ) as resolve_online:
+            with self.assertRaisesRegex(DetectorError, "SCRFD ONNX model unavailable"):
+                FaceDetector("scrfd_10g_bnkps.onnx", backend="scrfd", allow_download=True)
+        resolve_online.assert_called_once_with("scrfd_10g_bnkps.onnx", allow_download=True)
 
     def test_scrfd_rejects_yunet_12_output_onnx_at_load_time(self):
         class FakeYuNetSession:

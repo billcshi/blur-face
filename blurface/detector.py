@@ -231,15 +231,19 @@ class _ScrfdDetector:
         allow_download: bool = True,
         max_side: int = 640,
     ):
-        del allow_download
         t0 = time.time()
         try:
-            resolved = _resolve_model(model_path, allow_download=False)
-        except FileNotFoundError as exc:
-            raise DetectorError(
-                f"SCRFD ONNX model not found locally: {model_path}. "
-                "Place an SCRFD .onnx model (e.g. scrfd_10g_bnkps.onnx) in models/ "
+            resolved = _resolve_model(model_path, allow_download=allow_download)
+        except (FileNotFoundError, ValueError, OSError, RuntimeError) as exc:
+            hint = (
+                "Remove --offline to auto-download scrfd_10g_bnkps.onnx, or place "
+                "an SCRFD .onnx model in models/."
+                if not allow_download
+                else "Place an SCRFD .onnx model (e.g. scrfd_10g_bnkps.onnx) in models/ "
                 "or pass its local path with --model."
+            )
+            raise DetectorError(
+                f"SCRFD ONNX model unavailable ({model_path}): {exc}. {hint}"
             ) from exc
 
         self._session = None

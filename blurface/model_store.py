@@ -18,6 +18,13 @@ MODEL_SPECS = {
         ),
         "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
     ),
+    "scrfd_10g_bnkps.onnx": (
+        (
+            "https://huggingface.co/fal/AuraFace-v1/resolve/main/"
+            "scrfd_10g_bnkps.onnx"
+        ),
+        "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+    ),
     # Optional only. This third-party weight comes from a fork of Ultralytics
     # and is not part of the MIT default runtime. It is downloaded only by the
     # explicit YOLO installer after its upstream license notice is accepted.
@@ -66,7 +73,7 @@ def download_model(name: str, destination: Path) -> Path:
     partial.unlink(missing_ok=True)
     print(f"[Model] Downloading {name} before video processing...")
     try:
-        with urlopen(url, timeout=30) as response, partial.open("wb") as output:
+        with urlopen(url, timeout=60) as response, partial.open("wb") as output:
             while chunk := response.read(1024 * 1024):
                 output.write(chunk)
         actual_digest = file_digest(partial)

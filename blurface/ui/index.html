@@ -105,7 +105,7 @@
     .preset strong { display: block; font-size: 13px; margin-bottom: 5px; }
     .preset span { display: block; font-size: 11px; color: var(--muted); line-height: 1.4; }
     .preset.active { border-color: var(--accent-2); background: rgba(54,188,140,.09); }
-    .detectors { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; margin-bottom: 16px; }
+    .detectors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-bottom: 16px; }
     .detector-card {
       text-align: left; padding: 10px 12px; min-height: 64px; border: 1px solid var(--line); background: var(--panel-2);
     }
@@ -232,7 +232,11 @@
           <div class="detectors">
             <button class="detector-card active" data-detector-choice="yunet">
               <strong data-i18n="detectorCardYunet">YuNet (CPU fast)</strong>
-              <span data-i18n="detectorCardYunetHelp">MIT built-in · zero extra install</span>
+              <span data-i18n="detectorCardYunetHelp">MIT built-in · CPU presets</span>
+            </button>
+            <button class="detector-card" data-detector-choice="scrfd">
+              <strong data-i18n="detectorCardScrfd">SCRFD (10G ONNX)</strong>
+              <span data-i18n="detectorCardScrfdHelp">Auto-download · all presets</span>
             </button>
             <button class="detector-card" data-detector-choice="yolo" id="detector-card-yolo" disabled>
               <strong data-i18n="detectorCardYolo">YOLO (Higher accuracy)</strong>
@@ -440,12 +444,16 @@
         detectorScrfd: "SCRFD (ONNX · GPU/CPU)",
         detectorHelp: "Choose the face detector backend. YuNet is bundled and MIT-licensed; YOLO (yolov11m-face) offers higher recall on side/small/occluded faces after running install-yolo; SCRFD uses a local InsightFace ONNX weight (e.g. scrfd_10g_bnkps.onnx).",
         baseDetector: "Base detector",
-        baseDetectorHelp: "The base face detector finds faces before masking. YuNet is built-in (MIT, CPU fast). YOLO (yolov11m-face, GPL-3.0 / AGPL-3.0) has much better recall on side, small, and occluded faces once installed via install-yolo.bat / ./install-yolo.sh.",
+        baseDetectorHelp: "The base face detector finds faces before masking and determines which out-of-the-box presets are enabled. YuNet (MIT, CPU fast) enables lightweight CPU presets; SCRFD (10G ONNX, auto-downloaded on first run) unlocks all 4 presets; YOLO (yolov11m-face, GPL-3.0 / AGPL-3.0) offers the highest recall for GPU Smart, SAM 2.1, and geometric presets.",
         detectorCardYunet: "YuNet (CPU fast)",
-        detectorCardYunetHelp: "MIT built-in · zero extra install",
+        detectorCardYunetHelp: "MIT built-in · CPU presets",
+        detectorCardScrfd: "SCRFD (10G ONNX)",
+        detectorCardScrfdHelp: "Auto-download · all presets",
         detectorCardYolo: "YOLO (Higher accuracy)",
-        detectorCardYoloHelp: "yolov11m-face · better side/small/occluded faces",
+        detectorCardYoloHelp: "yolov11m-face · GPU & fast presets",
         detectorCardYoloMissing: "Not installed · run install-yolo.bat / .sh",
+        presetDisabledYunet: "Switch base detector to SCRFD or YOLO to use high-precision GPU presets",
+        presetDisabledYolo: "Switch base detector to YuNet or SCRFD for CPU Face Mesh",
         modelLabel: "Detector model", modelsLoading: "Loading local models…", pickModel: "Choose model",
         faceParsingModel: "Face Parsing model",
         faceParsingModelHelp: "Hugging Face model ID or local directory for SegFormer/semantic face parsing (default: jonathandinu/face-parsing).",
@@ -532,7 +540,7 @@
         cancelConfirm: "Stop the current job and discard incomplete output?",
         noModels: "YuNet will be downloaded during setup",
         noYoloModels: "Run the optional YOLO installer first",
-        noScrfdModels: "Place or choose a local SCRFD ONNX weight (e.g. scrfd_10g_bnkps.onnx)", frames: "frames", items: "items"
+        noScrfdModels: "scrfd_10g_bnkps.onnx (auto-download on first run)", frames: "frames", items: "items"
       },
       zh: {
         title: "Blur Face — 本地工作台",
@@ -550,14 +558,18 @@
         detectorLabel: "人脸检测器", detectorYunet: "YuNet（MIT 默认）",
         detectorYolo: "YOLO（yolov11m-face · AGPL / 商业许可）",
         detectorScrfd: "SCRFD（ONNX · GPU/CPU）",
-        detectorHelp: "选择人脸检测后端。YuNet 为内置 MIT 模型；YOLO（yolov11m-face）在运行 install-yolo 后可显著提升侧脸/小脸/遮挡召回率；SCRFD 需选择本地 InsightFace ONNX 权重（如 scrfd_10g_bnkps.onnx）。",
+        detectorHelp: "选择人脸检测后端。YuNet 为内置 MIT 模型；SCRFD（scrfd_10g_bnkps.onnx）首次使用自动下载校验并支持 GPU/CPU；YOLO（yolov11m-face）在运行 install-yolo 后可显著提升侧脸/小脸/遮挡召回率。",
         baseDetector: "检测基模",
-        baseDetectorHelp: "检测基模负责先找到视频/图片中的人脸。YuNet 内置免装、CPU 极速（MIT）；YOLO（yolov11m-face，GPL-3.0 / AGPL-3.0）对侧脸、小脸和遮挡人脸检出率明显更高，运行 install-yolo.bat / ./install-yolo.sh 后即可一键启用。",
+        baseDetectorHelp: "检测基模负责先找到人脸并决定可用的开箱即用预设：YuNet（MIT，CPU 极速）适配轻量 CPU 预设；SCRFD（10G ONNX，首次自动下载）解锁全部 4 套预设；YOLO（yolov11m-face，GPL-3.0 / AGPL-3.0）检出率最高，适配 GPU 智能、SAM 2.1 与极速几何预设。",
         detectorCardYunet: "YuNet（CPU 极速）",
-        detectorCardYunetHelp: "MIT 内置 · 无需额外安装",
+        detectorCardYunetHelp: "MIT 内置 · 轻量预设",
+        detectorCardScrfd: "SCRFD（10G ONNX）",
+        detectorCardScrfdHelp: "自动下载 · 全预设可用",
         detectorCardYolo: "YOLO（高精度推荐）",
-        detectorCardYoloHelp: "yolov11m-face · 侧脸/小脸/遮挡召回更高",
-        detectorCardYoloMissing: "未安装 · 请先运行 install-yolo.bat / .sh",
+        detectorCardYoloHelp: "yolov11m-face · GPU 与几何预设",
+        detectorCardYoloMissing: "未安装 · 运行 install-yolo.bat / .sh",
+        presetDisabledYunet: "请先切换检测基模为 SCRFD 或 YOLO 以启用高精度 GPU 预设",
+        presetDisabledYolo: "请先切换检测基模为 YuNet 或 SCRFD 以使用 CPU 人脸网格",
         modelLabel: "检测模型", modelsLoading: "正在读取本地模型…", pickModel: "选择模型",
         faceParsingModel: "Face Parsing 模型",
         faceParsingModelHelp: "语义人脸分割的 Hugging Face 模型 ID 或本地目录（默认：jonathandinu/face-parsing）。",
@@ -644,7 +656,7 @@
         cancelConfirm: "停止当前任务并放弃未完成的输出？",
         noModels: "初始化时会下载 YuNet 模型",
         noYoloModels: "请先运行可选 YOLO 安装程序",
-        noScrfdModels: "请先放入或选择本地 SCRFD ONNX 权重（如 scrfd_10g_bnkps.onnx）", frames: "帧", items: "项"
+        noScrfdModels: "scrfd_10g_bnkps.onnx（首次运行自动下载）", frames: "帧", items: "项"
       }
     };
     function browserLanguage() {
@@ -729,6 +741,10 @@
     function applyPreset(name) {
       const p = presets[name];
       if (!p) return;
+      const btn = document.querySelector(`.preset[data-preset="${name}"]`);
+      if (btn && btn.disabled) return;
+      activePresetName = name;
+      document.querySelectorAll(".preset").forEach(x => x.classList.toggle("active", x.dataset.preset === name));
       $("mask-engine").value = p.engine;
       $("temporal-stabilization").checked = Boolean(p.temporal);
       $("mask-shape").value = p.shape;
@@ -740,9 +756,7 @@
       $("sam-mask-expansion").value = p.expansion;
       $("backfill-frames").value = p.backfill;
       $("release-hold-frames").value = p.release;
-      updateEngineOptions();
       updateDetectorModels();
-      document.querySelectorAll(".preset").forEach(x => x.classList.toggle("active", x.dataset.preset === name));
     }
     document.querySelectorAll(".preset").forEach(button => {
       button.addEventListener("click", () => applyPreset(button.dataset.preset));
@@ -752,7 +766,10 @@
       "mask-shape", "blur-strategy", "kernel-min", "kernel-max", "mask-scale",
       "segmentation-combine", "sam-mask-expansion", "backfill-frames", "release-hold-frames"
     ].forEach(id => {
-      $(id).addEventListener("change", () => document.querySelectorAll(".preset").forEach(x => x.classList.remove("active")));
+      $(id).addEventListener("change", () => {
+        activePresetName = "";
+        document.querySelectorAll(".preset").forEach(x => x.classList.remove("active"));
+      });
     });
     function selectedDetector() {
       if ($("mask-engine").value.endsWith("-yolo")) return "yolo";
@@ -834,11 +851,30 @@
         else if (!node.classList.contains("sam2-option")) node.classList.remove("hidden");
       });
     }
+    const detectorPresetRules = {
+      yunet: { allowed: ["fast", "mediapipe"], recommended: "fast", disabledTip: "presetDisabledYunet" },
+      scrfd: { allowed: ["fast", "mediapipe", "gpu", "strict"], recommended: "gpu", disabledTip: "" },
+      yolo: { allowed: ["fast", "gpu", "strict"], recommended: "gpu", disabledTip: "presetDisabledYolo" }
+    };
+    let activePresetName = "fast";
     function syncDetectorCards() {
       const active = selectedDetector();
       document.querySelectorAll(".detector-card").forEach(card => {
         card.classList.toggle("active", card.dataset.detectorChoice === active);
       });
+      const rule = detectorPresetRules[active] || detectorPresetRules.scrfd;
+      let activeDisabled = false;
+      document.querySelectorAll(".preset").forEach(btn => {
+        const allowed = rule.allowed.includes(btn.dataset.preset);
+        btn.disabled = !allowed;
+        btn.title = allowed || !rule.disabledTip ? "" : t(rule.disabledTip);
+        if (!allowed && btn.classList.contains("active")) {
+          activeDisabled = true;
+        }
+      });
+      if (activeDisabled) {
+        applyPreset(rule.recommended);
+      }
     }
     function selectBaseDetector(name) {
       if (name === "yolo" && $("detector-card-yolo").disabled) return;
@@ -849,6 +885,10 @@
         $("detector").value = name;
       }
       updateDetectorModels();
+      const rule = detectorPresetRules[name];
+      if (rule && (!activePresetName || !rule.allowed.includes(activePresetName))) {
+        applyPreset(rule.recommended);
+      }
     }
     document.querySelectorAll(".detector-card").forEach(button => {
       button.addEventListener("click", () => selectBaseDetector(button.dataset.detectorChoice));

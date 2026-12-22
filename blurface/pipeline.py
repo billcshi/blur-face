@@ -150,8 +150,8 @@ class VideoProcessor:
         config = self.config
         if config.offline:
             print("Model:   strict offline mode")
-        elif config.detector in {"yolo", "scrfd"}:
-            print(f"Model:   local {config.detector.upper()} weight required; no runtime download")
+        elif config.detector == "yolo":
+            print("Model:   local YOLO weight required; no runtime download")
         else:
             print("Model:   local model preferred; a missing model may download now")
         print("Privacy: video frames are processed locally after model initialization")
