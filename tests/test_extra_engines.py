@@ -152,6 +152,54 @@ class FaceParsingAndMediaPipeTests(unittest.TestCase):
         self.assertEqual(masks[0][120, 140], 255)
         self.assertEqual(masks[0][0, 0], 0)
 
+    def test_face_parsing_falls_back_to_segformer_image_processor_on_value_error(self):
+        class FakeModel:
+            config = SimpleNamespace(id2label={0: "background", 1: "skin", 2: "nose"})
+
+            def to(self, _device):
+                return self
+
+            def eval(self):
+                return self
+
+            @classmethod
+            def from_pretrained(cls, _source, **_kwargs):
+                return cls()
+
+        class FakeAutoProcessor:
+            @classmethod
+            def from_pretrained(cls, _source, **_kwargs):
+                raise ValueError("Unrecognized image processor in jonathandinu/face-parsing")
+
+        fallback_calls = []
+
+        class FakeSegformerProcessor:
+            @classmethod
+            def from_pretrained(cls, source, **_kwargs):
+                fallback_calls.append(source)
+                return cls()
+
+        fake_torch = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+            device=lambda name: SimpleNamespace(type=name),
+        )
+        fake_transformers = SimpleNamespace(
+            SegformerImageProcessor=FakeSegformerProcessor,
+        )
+        with (
+            patch(
+                "blurface.face_segmenters._face_parsing_imports",
+                return_value=(fake_torch, FakeAutoProcessor, FakeModel),
+            ),
+            patch.dict(sys.modules, {"transformers": fake_transformers}),
+        ):
+            seg = FaceParsingSegmenter("jonathandinu/face-parsing", device="cpu", offline=False)
+
+        self.assertIsInstance(seg._processor, FakeSegformerProcessor)
+        self.assertEqual(fallback_calls, ["jonathandinu/face-parsing"])
+        self.assertEqual(seg._face_label_ids, (1, 2))
+
     def test_mediapipe_face_mesh_builds_oval_polygon_and_fails_closed_when_missing(self):
         class FakeMesh:
             def __init__(self, return_landmarks: bool):

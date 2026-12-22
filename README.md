@@ -11,8 +11,9 @@ computer. The browser page connects only to `127.0.0.1`; media is never uploaded
 ## Masking modes & out-of-the-box presets
 
 Most users never need to open **Advanced settings**: pick your video/images,
-choose a masking mode, select a privacy preset (**Standard**, **Strong**, or
-**Strict**), and click **Start**.
+choose one of the four unified out-of-the-box presets (which bind the masking
+engine, temporal stabilization, blur strength, and coverage together), and
+click **Start processing**.
 
 - **Fast geometric** (default): single-pass Kalman + ByteTrack two-stage
   tracking with scene-cut reset and adaptive multi-scale blur. Optionally
@@ -133,25 +134,27 @@ files or the setup scripts changed.
 ![Blur Face Local Studio](docs/blur-face-local-studio.png)
 
 The main form is designed to work out of the box without opening **Advanced
-settings**: choose media type, input, output, masking mode, and one of the
-three complete privacy presets:
+settings**: choose media type, input, output, and one of the four unified
+presets (each bundles the masking engine, temporal stabilization, blur strength,
+and coverage):
 
-- **Standard (default)**: balanced daily smartphone video — rounded rectangle,
-  adaptive blur `101–251`, `1.5×` coverage, `union`, `0.12` contour expansion,
-  10-frame backfill, 5-frame release hold.
-- **Strong**: fast motion / 60fps footage — adaptive blur `151–301`, `1.65×`
-  coverage, `0.18` expansion, 15-frame backfill, 8-frame release hold.
-- **Strict privacy**: maximum coverage — full rectangle, fixed `301` blur,
-  `1.6×` coverage, `0.22` expansion, 20-frame backfill, 10-frame release hold.
+- **Fast geometric**: single-pass Kalman + ByteTrack tracking, no GPU or extra
+  models needed — rounded rectangle, adaptive blur `101–251`, `1.5×` coverage.
+- **Face Mesh (CPU fast)**: MediaPipe 468-point jawline contour + offline
+  bidirectional backfill (`10` frames) and release hold (`5` frames), adaptive
+  blur `101–251`, `union`, `0.12` expansion.
+- **GPU Smart (recommended)**: SegFormer Face Parsing (`jonathandinu/face-parsing`)
+  with batched GPU ROI inference + bidirectional backfill (`10` frames),
+  adaptive blur `101–251`, `union`, `0.12` expansion.
+- **SAM 2.1 High Quality**: heavy occlusion / 60fps footage — chunked GPU
+  SAM 2.1 propagation + strong adaptive blur `151–301`, `1.65×` coverage,
+  `0.18` expansion, `15`-frame backfill, `8`-frame release hold.
 
-Selecting **Face Parsing**, **SAM 2.1**, or **MediaPipe Face Mesh**
-automatically enables offline bidirectional trajectory stabilization, while
-**Fast geometric** stays ultra-fast single-pass by default. Privacy presets
-never overwrite the selected masking engine. **Advanced settings** remains
-available when you want to switch the detector (`YuNet`, `SCRFD ONNX`, or
-installed `YOLO`), pick a different SAM 2.1 size (`Small` / `Tiny` / `Base+` /
-`Large`), set a custom Face Parsing checkpoint, or fine-tune individual knobs.
-The UI supports automatic English/Chinese selection and manual `Auto / EN / 中文`
+**Advanced settings** remains available when you want to override the masking
+engine manually, switch the detector (`YuNet`, `SCRFD ONNX`, or installed
+`YOLO`), pick a different SAM 2.1 size (`Small` / `Tiny` / `Base+` / `Large`),
+set a custom Face Parsing checkpoint, or fine-tune individual knobs. The UI
+supports automatic English/Chinese selection and manual `Auto / EN / 中文`
 switching.
 
 Enable **Mask diagnostic video / 遮挡区域测试视频** to produce a black video

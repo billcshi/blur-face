@@ -98,7 +98,7 @@
     }
     button:hover:not(:disabled) { transform: translateY(-1px); background: #303a45; }
     button:disabled { cursor: not-allowed; opacity: .45; }
-    .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-bottom: 20px; }
+    .presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; margin-bottom: 18px; }
     .preset {
       text-align: left; padding: 12px; min-height: 84px; border: 1px solid var(--line); background: var(--panel-2);
     }
@@ -218,26 +218,19 @@
               <button id="pick-output" data-i18n="pickOutput">Choose output</button>
             </div>
           </div>
-          <div class="field">
-            <label for="mask-engine" class="label-line"><span data-i18n="maskEngine">Mask mode</span><span class="help" tabindex="0" data-help="maskEngineHelp">?</span></label>
-            <select id="mask-engine">
-              <option value="geometric" data-i18n="geometricEngine">Fast geometric · YuNet</option>
-              <option value="sam2.1" data-i18n="sam2Engine">SAM 2.1 high quality · YuNet</option>
-              <option value="face-parsing" data-i18n="faceParsingEngine">Face Parsing (SegFormer GPU) · YuNet</option>
-              <option value="mediapipe" data-i18n="mediapipeEngine">MediaPipe Face Mesh (fast) · YuNet</option>
-            </select>
-          </div>
-
-          <div class="section-title"><h3 data-i18n="privacyPresets">Privacy presets</h3></div>
+          <div class="section-title"><h3 data-i18n="privacyPresets">Presets (out of the box)</h3></div>
           <div class="presets">
-            <button class="preset active" data-preset="standard">
-              <strong data-i18n="standard">Standard</strong><span data-i18n="standardHelp">Rounded rectangle · adaptive 101–251</span>
+            <button class="preset active" data-preset="fast">
+              <strong data-i18n="presetFast">Fast geometric</strong><span data-i18n="presetFastHelp">Single-pass · no GPU or extra models needed</span>
             </button>
-            <button class="preset" data-preset="strong">
-              <strong data-i18n="strong">Strong</strong><span data-i18n="strongHelp">Wider coverage · adaptive 151–301</span>
+            <button class="preset" data-preset="mediapipe">
+              <strong data-i18n="presetMediaPipe">Face Mesh (CPU fast)</strong><span data-i18n="presetMediaPipeHelp">MediaPipe 468-pt contour · bidirectional backfill</span>
+            </button>
+            <button class="preset" data-preset="gpu">
+              <strong data-i18n="presetGpu">GPU Smart (recommended)</strong><span data-i18n="presetGpuHelp">SegFormer Face Parsing · fast &amp; clean contours</span>
             </button>
             <button class="preset" data-preset="strict">
-              <strong data-i18n="strict">Strict privacy</strong><span data-i18n="strictHelp">Full rectangle · fixed 301</span>
+              <strong data-i18n="presetStrict">SAM 2.1 High Quality</strong><span data-i18n="presetStrictHelp">Heavy occlusion / 60fps · strong blur · 15-frame backfill</span>
             </button>
           </div>
 
@@ -245,6 +238,15 @@
             <summary data-i18n="advanced">Advanced settings</summary>
             <div class="advanced-content">
             <div class="settings">
+            <div class="field span-2">
+              <label for="mask-engine" class="label-line"><span data-i18n="maskEngine">Mask mode</span><span class="help" tabindex="0" data-help="maskEngineHelp">?</span></label>
+              <select id="mask-engine">
+                <option value="geometric" data-i18n="geometricEngine">Fast geometric · YuNet</option>
+                <option value="face-parsing" data-i18n="faceParsingEngine">Face Parsing (SegFormer GPU · recommended) · YuNet</option>
+                <option value="sam2.1" data-i18n="sam2Engine">SAM 2.1 high quality · YuNet</option>
+                <option value="mediapipe" data-i18n="mediapipeEngine">MediaPipe Face Mesh (fast) · YuNet</option>
+              </select>
+            </div>
             <div class="field">
               <label for="detector" class="label-line"><span data-i18n="detectorLabel">Face detector</span><span class="help" tabindex="0" data-help="detectorHelp">?</span></label>
               <select id="detector">
@@ -418,10 +420,16 @@
         modelLabel: "Detector model", modelsLoading: "Loading local models…", pickModel: "Choose model",
         faceParsingModel: "Face Parsing model",
         faceParsingModelHelp: "Hugging Face model ID or local directory for SegFormer/semantic face parsing (default: jonathandinu/face-parsing).",
-        privacyPresets: "Privacy presets", standard: "Standard",
-        standardHelp: "Balanced daily video · adaptive blur · 10-frame backfill", strong: "Strong",
-        strongHelp: "Fast motion / 60fps · wider margin · 15-frame backfill", strict: "Strict privacy",
-        strictHelp: "Maximum coverage · fixed heavy blur · 20-frame backfill", advanced: "Advanced settings",
+        privacyPresets: "Presets (out of the box)",
+        presetFast: "Fast geometric",
+        presetFastHelp: "Single-pass · no GPU or extra models needed",
+        presetMediaPipe: "Face Mesh (CPU fast)",
+        presetMediaPipeHelp: "MediaPipe 468-pt contour · bidirectional backfill",
+        presetGpu: "GPU Smart (recommended)",
+        presetGpuHelp: "SegFormer Face Parsing · fast & clean contours",
+        presetStrict: "SAM 2.1 High Quality",
+        presetStrictHelp: "Heavy occlusion / 60fps · strong blur · 15-frame backfill",
+        advanced: "Advanced settings",
         maskEngine: "Mask mode", geometricEngine: "Fast geometric · YuNet",
         sam2Engine: "SAM 2.1 high quality · YuNet",
         faceParsingEngine: "Face Parsing (SegFormer GPU · recommended) · YuNet",
@@ -515,10 +523,16 @@
         modelLabel: "检测模型", modelsLoading: "正在读取本地模型…", pickModel: "选择模型",
         faceParsingModel: "Face Parsing 模型",
         faceParsingModelHelp: "语义人脸分割的 Hugging Face 模型 ID 或本地目录（默认：jonathandinu/face-parsing）。",
-        privacyPresets: "隐私预设", standard: "标准",
-        standardHelp: "日常手机视频均衡 · 自适应模糊 · 10 帧向前补全", strong: "强力",
-        strongHelp: "快速运动 / 60fps · 更宽覆盖 · 15 帧向前补全", strict: "严格隐私",
-        strictHelp: "最大覆盖 · 固定重度模糊 · 20 帧向前补全", advanced: "展开高级参数",
+        privacyPresets: "开箱即用预设",
+        presetFast: "极速几何",
+        presetFastHelp: "单遍极速 · 无需显卡与额外模型",
+        presetMediaPipe: "极速贴脸（MediaPipe）",
+        presetMediaPipeHelp: "468 点脸型轮廓 · 无需显卡 · 双向补全",
+        presetGpu: "GPU 智能（推荐）",
+        presetGpuHelp: "SegFormer 语义分割 · N 卡极速贴脸不吸背景",
+        presetStrict: "SAM 2.1 高精度",
+        presetStrictHelp: "强抗遮挡与大侧脸 · 强力模糊 · 15 帧双向补全",
+        advanced: "展开高级参数",
         maskEngine: "遮挡模式", geometricEngine: "快速几何遮挡 · YuNet",
         sam2Engine: "SAM 2.1 高质量遮挡 · YuNet",
         faceParsingEngine: "人脸语义分割（SegFormer GPU · 推荐）· YuNet",
@@ -635,17 +649,25 @@
       });
     });
     const presets = {
-      standard: {
+      fast: {
+        engine: "geometric", temporal: false,
         shape: "rounded-rect", strategy: "adaptive", min: 101, max: 251, scale: 1.5,
         combine: "union", expansion: 0.12, backfill: 10, release: 5
       },
-      strong: {
-        shape: "rounded-rect", strategy: "adaptive", min: 151, max: 301, scale: 1.65,
-        combine: "union", expansion: 0.18, backfill: 15, release: 8
+      mediapipe: {
+        engine: "mediapipe", temporal: true,
+        shape: "rounded-rect", strategy: "adaptive", min: 101, max: 251, scale: 1.5,
+        combine: "union", expansion: 0.12, backfill: 10, release: 5
+      },
+      gpu: {
+        engine: "face-parsing", temporal: true,
+        shape: "rounded-rect", strategy: "adaptive", min: 101, max: 251, scale: 1.5,
+        combine: "union", expansion: 0.12, backfill: 10, release: 5
       },
       strict: {
-        shape: "rectangle", strategy: "fixed", min: 301, max: 301, scale: 1.6,
-        combine: "union", expansion: 0.22, backfill: 20, release: 10
+        engine: "sam2.1", temporal: true,
+        shape: "rounded-rect", strategy: "adaptive", min: 151, max: 301, scale: 1.65,
+        combine: "union", expansion: 0.18, backfill: 15, release: 8
       }
     };
 
@@ -667,6 +689,9 @@
     }
     function applyPreset(name) {
       const p = presets[name];
+      if (!p) return;
+      $("mask-engine").value = p.engine;
+      $("temporal-stabilization").checked = Boolean(p.temporal);
       $("mask-shape").value = p.shape;
       $("blur-strategy").value = p.strategy;
       $("kernel-min").value = p.min;
@@ -676,12 +701,15 @@
       $("sam-mask-expansion").value = p.expansion;
       $("backfill-frames").value = p.backfill;
       $("release-hold-frames").value = p.release;
+      updateEngineOptions();
+      updateDetectorModels();
       document.querySelectorAll(".preset").forEach(x => x.classList.toggle("active", x.dataset.preset === name));
     }
     document.querySelectorAll(".preset").forEach(button => {
       button.addEventListener("click", () => applyPreset(button.dataset.preset));
     });
     [
+      "mask-engine", "temporal-stabilization",
       "mask-shape", "blur-strategy", "kernel-min", "kernel-max", "mask-scale",
       "segmentation-combine", "sam-mask-expansion", "backfill-frames", "release-hold-frames"
     ].forEach(id => {

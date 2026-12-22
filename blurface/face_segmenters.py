@@ -162,12 +162,30 @@ class FaceParsingSegmenter:
         source_path = Path(self.model_name).expanduser()
         source = str(source_path.resolve()) if source_path.exists() else self.model_name
         try:
-            self._processor = _load_pretrained(processor_cls, source, offline)
             self._model = (
                 _load_pretrained(model_cls, source, offline)
                 .to(self.device)
                 .eval()
             )
+            try:
+                self._processor = _load_pretrained(processor_cls, source, offline)
+            except ValueError:
+                # Legacy HF face-parsing repos (e.g. jonathandinu/face-parsing)
+                # use ``feature_extractor_type: SegformerFeatureExtractor`` in
+                # preprocessor_config.json, which transformers 5.x rejects in
+                # AutoImageProcessor. Fall back directly to SegformerImageProcessor.
+                from transformers import SegformerImageProcessor
+
+                try:
+                    self._processor = _load_pretrained(
+                        SegformerImageProcessor, source, offline
+                    )
+                except Exception:
+                    self._processor = SegformerImageProcessor(
+                        do_resize=True,
+                        size={"height": 512, "width": 512},
+                        do_normalize=True,
+                    )
         except Exception as exc:
             mode = " from the local cache" if offline else ""
             raise FaceSegmenterError(
