@@ -105,7 +105,14 @@
     .preset strong { display: block; font-size: 13px; margin-bottom: 5px; }
     .preset span { display: block; font-size: 11px; color: var(--muted); line-height: 1.4; }
     .preset.active { border-color: var(--accent-2); background: rgba(54,188,140,.09); }
-    .section-title { display: flex; align-items: center; justify-content: space-between; margin: 5px 0 13px; }
+    .detectors { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; margin-bottom: 16px; }
+    .detector-card {
+      text-align: left; padding: 10px 12px; min-height: 64px; border: 1px solid var(--line); background: var(--panel-2);
+    }
+    .detector-card strong { display: block; font-size: 13px; margin-bottom: 4px; }
+    .detector-card span { display: block; font-size: 11px; color: var(--muted); line-height: 1.35; }
+    .detector-card.active { border-color: var(--accent-2); background: rgba(54,188,140,.09); }
+    .section-title { display: flex; align-items: center; gap: 6px; margin: 5px 0 11px; }
     .section-title h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: 0; }
     .settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
     .settings .field { margin: 0; }
@@ -166,7 +173,7 @@
       header { align-items: flex-start; }
       .local { display: none; }
       .header-tools { align-items: flex-end; }
-      .presets, .settings { grid-template-columns: 1fr; }
+      .detectors, .presets, .settings { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -217,6 +224,20 @@
               <input id="output" placeholder="Output MP4 path" data-i18n-placeholder="outputPlaceholder">
               <button id="pick-output" data-i18n="pickOutput">Choose output</button>
             </div>
+          </div>
+          <div class="section-title">
+            <h3 data-i18n="baseDetector">Base detector</h3>
+            <span class="help" tabindex="0" data-help="baseDetectorHelp">?</span>
+          </div>
+          <div class="detectors">
+            <button class="detector-card active" data-detector-choice="yunet">
+              <strong data-i18n="detectorCardYunet">YuNet (CPU fast)</strong>
+              <span data-i18n="detectorCardYunetHelp">MIT built-in · zero extra install</span>
+            </button>
+            <button class="detector-card" data-detector-choice="yolo" id="detector-card-yolo" disabled>
+              <strong data-i18n="detectorCardYolo">YOLO (Higher accuracy)</strong>
+              <span id="detector-card-yolo-help" data-i18n="detectorCardYoloMissing">Not installed · run install-yolo.bat / .sh</span>
+            </button>
           </div>
           <div class="section-title"><h3 data-i18n="privacyPresets">Presets (out of the box)</h3></div>
           <div class="presets">
@@ -415,8 +436,16 @@
         imageOutputLabel: "Output folder", imageOutputPlaceholder: "Folder for anonymized images", pickImageOutput: "Choose folder",
         imageSettingsHelp: "Choose local images and a privacy level. One detector/model instance is reused for the batch.",
         detectorLabel: "Face detector", detectorYunet: "YuNet (MIT default)",
+        detectorYolo: "YOLO (yolov11m-face · AGPL / Enterprise)",
         detectorScrfd: "SCRFD (ONNX · GPU/CPU)",
-        detectorHelp: "Choose the face detector backend. YuNet is bundled and MIT-licensed; SCRFD uses a local InsightFace ONNX weight (e.g. scrfd_10g_bnkps.onnx) with GPU/CPU acceleration.",
+        detectorHelp: "Choose the face detector backend. YuNet is bundled and MIT-licensed; YOLO (yolov11m-face) offers higher recall on side/small/occluded faces after running install-yolo; SCRFD uses a local InsightFace ONNX weight (e.g. scrfd_10g_bnkps.onnx).",
+        baseDetector: "Base detector",
+        baseDetectorHelp: "The base face detector finds faces before masking. YuNet is built-in (MIT, CPU fast). YOLO (yolov11m-face, GPL-3.0 / AGPL-3.0) has much better recall on side, small, and occluded faces once installed via install-yolo.bat / ./install-yolo.sh.",
+        detectorCardYunet: "YuNet (CPU fast)",
+        detectorCardYunetHelp: "MIT built-in · zero extra install",
+        detectorCardYolo: "YOLO (Higher accuracy)",
+        detectorCardYoloHelp: "yolov11m-face · better side/small/occluded faces",
+        detectorCardYoloMissing: "Not installed · run install-yolo.bat / .sh",
         modelLabel: "Detector model", modelsLoading: "Loading local models…", pickModel: "Choose model",
         faceParsingModel: "Face Parsing model",
         faceParsingModelHelp: "Hugging Face model ID or local directory for SegFormer/semantic face parsing (default: jonathandinu/face-parsing).",
@@ -502,7 +531,8 @@
         startedToast: "Job started", cancellingToast: "Cancelling safely",
         cancelConfirm: "Stop the current job and discard incomplete output?",
         noModels: "YuNet will be downloaded during setup",
-        noYoloModels: "Run the optional YOLO installer first", frames: "frames", items: "items"
+        noYoloModels: "Run the optional YOLO installer first",
+        noScrfdModels: "Place or choose a local SCRFD ONNX weight (e.g. scrfd_10g_bnkps.onnx)", frames: "frames", items: "items"
       },
       zh: {
         title: "Blur Face — 本地工作台",
@@ -518,8 +548,16 @@
         imageOutputLabel: "输出文件夹", imageOutputPlaceholder: "匿名化图片的输出目录", pickImageOutput: "选择文件夹",
         imageSettingsHelp: "选择本机图片和隐私强度；整批任务复用同一个检测器和模型实例。",
         detectorLabel: "人脸检测器", detectorYunet: "YuNet（MIT 默认）",
+        detectorYolo: "YOLO（yolov11m-face · AGPL / 商业许可）",
         detectorScrfd: "SCRFD（ONNX · GPU/CPU）",
-        detectorHelp: "选择人脸检测后端。YuNet 为内置 MIT 模型；SCRFD 需选择本地 InsightFace ONNX 权重（如 scrfd_10g_bnkps.onnx），支持 GPU/CPU 加速。",
+        detectorHelp: "选择人脸检测后端。YuNet 为内置 MIT 模型；YOLO（yolov11m-face）在运行 install-yolo 后可显著提升侧脸/小脸/遮挡召回率；SCRFD 需选择本地 InsightFace ONNX 权重（如 scrfd_10g_bnkps.onnx）。",
+        baseDetector: "检测基模",
+        baseDetectorHelp: "检测基模负责先找到视频/图片中的人脸。YuNet 内置免装、CPU 极速（MIT）；YOLO（yolov11m-face，GPL-3.0 / AGPL-3.0）对侧脸、小脸和遮挡人脸检出率明显更高，运行 install-yolo.bat / ./install-yolo.sh 后即可一键启用。",
+        detectorCardYunet: "YuNet（CPU 极速）",
+        detectorCardYunetHelp: "MIT 内置 · 无需额外安装",
+        detectorCardYolo: "YOLO（高精度推荐）",
+        detectorCardYoloHelp: "yolov11m-face · 侧脸/小脸/遮挡召回更高",
+        detectorCardYoloMissing: "未安装 · 请先运行 install-yolo.bat / .sh",
         modelLabel: "检测模型", modelsLoading: "正在读取本地模型…", pickModel: "选择模型",
         faceParsingModel: "Face Parsing 模型",
         faceParsingModelHelp: "语义人脸分割的 Hugging Face 模型 ID 或本地目录（默认：jonathandinu/face-parsing）。",
@@ -605,7 +643,8 @@
         startedToast: "任务已启动", cancellingToast: "正在安全取消",
         cancelConfirm: "停止当前任务并放弃未完成的输出？",
         noModels: "初始化时会下载 YuNet 模型",
-        noYoloModels: "请先运行可选 YOLO 安装程序", frames: "帧", items: "项"
+        noYoloModels: "请先运行可选 YOLO 安装程序",
+        noScrfdModels: "请先放入或选择本地 SCRFD ONNX 权重（如 scrfd_10g_bnkps.onnx）", frames: "帧", items: "项"
       }
     };
     function browserLanguage() {
@@ -795,6 +834,25 @@
         else if (!node.classList.contains("sam2-option")) node.classList.remove("hidden");
       });
     }
+    function syncDetectorCards() {
+      const active = selectedDetector();
+      document.querySelectorAll(".detector-card").forEach(card => {
+        card.classList.toggle("active", card.dataset.detectorChoice === active);
+      });
+    }
+    function selectBaseDetector(name) {
+      if (name === "yolo" && $("detector-card-yolo").disabled) return;
+      if (name !== "yolo" && $("mask-engine").value.endsWith("-yolo")) {
+        $("mask-engine").value = $("mask-engine").value.replace(/-yolo$/, "");
+      }
+      if ($("detector").querySelector(`option[value="${name}"]`)) {
+        $("detector").value = name;
+      }
+      updateDetectorModels();
+    }
+    document.querySelectorAll(".detector-card").forEach(button => {
+      button.addEventListener("click", () => selectBaseDetector(button.dataset.detectorChoice));
+    });
     function updateEngineOptions() {
       const engine = selectedMaskEngine();
       const detector = selectedDetector();
@@ -803,6 +861,7 @@
       const contour = sam2 || faceParsing || engine === "mediapipe";
       const hfModel = sam2 || faceParsing;
       $("detector").disabled = $("mask-engine").value.endsWith("-yolo");
+      syncDetectorCards();
       document.querySelectorAll(".sam2-option").forEach(node => {
         node.classList.toggle(
           "hidden", !sam2 || (imageMode() && node.classList.contains("video-only"))
@@ -845,6 +904,17 @@
     let localYuNetModels = [];
     let localYoloModels = [];
     function addYoloModes() {
+      if (!$("detector").querySelector('option[value="yolo"]')) {
+        const detOption = document.createElement("option");
+        detOption.value = "yolo";
+        detOption.dataset.i18n = "detectorYolo";
+        detOption.textContent = t("detectorYolo");
+        $("detector").insertBefore(detOption, $("detector").querySelector('option[value="scrfd"]'));
+      }
+      $("detector-card-yolo").disabled = false;
+      const yoloHelp = $("detector-card-yolo-help");
+      yoloHelp.dataset.i18n = "detectorCardYoloHelp";
+      yoloHelp.textContent = t("detectorCardYoloHelp");
       if ($("mask-engine").querySelector('option[value="geometric-yolo"]')) return;
       [
         ["geometric-yolo", "geometricYoloEngine"],
@@ -872,7 +942,15 @@
       const detector = selectedDetector();
       const yolo = detector === "yolo";
       const scrfd = detector === "scrfd";
-      const models = yolo ? localYoloModels : localYuNetModels;
+      let models;
+      if (yolo) {
+        models = localYoloModels;
+      } else if (scrfd) {
+        models = localYuNetModels.filter(path => !/yunet/i.test(path.split(/[\\/]/).pop()));
+      } else {
+        const yunetOnly = localYuNetModels.filter(path => !/(scrfd|det_.*g)/i.test(path.split(/[\\/]/).pop()));
+        models = yunetOnly.length ? yunetOnly : localYuNetModels;
+      }
       $("model").replaceChildren();
       if (!models.length) {
         addModelOption(
@@ -883,8 +961,9 @@
               : "face_detection_yunet_2023mar.onnx",
           true
         );
-        $("model").options[0].dataset.i18n = yolo ? "noYoloModels" : "noModels";
-        $("model").options[0].textContent = t(yolo ? "noYoloModels" : "noModels");
+        const missingKey = yolo ? "noYoloModels" : scrfd ? "noScrfdModels" : "noModels";
+        $("model").options[0].dataset.i18n = missingKey;
+        $("model").options[0].textContent = t(missingKey);
       } else {
         models.forEach(path => addModelOption(path));
         const preferredPattern = yolo
@@ -912,8 +991,12 @@
         const data = await api("/api/models");
         localYuNetModels = data.models;
         localYoloModels = data.yolo_models;
-        if (data.yolo_available) addYoloModes();
-        updateDetectorModels();
+        if (data.yolo_available) {
+          addYoloModes();
+          selectBaseDetector("yolo");
+        } else {
+          updateDetectorModels();
+        }
         data.sam2_models.forEach(path => addSam2ModelOption(path));
       } catch (e) { toast(e.message, true); }
     }

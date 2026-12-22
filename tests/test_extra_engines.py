@@ -107,6 +107,38 @@ class ScrfdDetectorTests(unittest.TestCase):
                 FaceDetector("scrfd_10g.onnx", backend="scrfd", allow_download=True)
         resolve.assert_called_once_with("scrfd_10g.onnx", allow_download=False)
 
+    def test_scrfd_rejects_yunet_12_output_onnx_at_load_time(self):
+        class FakeYuNetSession:
+            def __init__(self, _path, providers=None):
+                self.providers = providers or ["CPUExecutionProvider"]
+
+            def get_providers(self):
+                return self.providers
+
+            def get_inputs(self):
+                return [SimpleNamespace(name="input", shape=[1, 3, 640, 640])]
+
+            def get_outputs(self):
+                return [SimpleNamespace(name=f"out{i}") for i in range(12)]
+
+        fake_ort = SimpleNamespace(
+            get_available_providers=lambda: ["CPUExecutionProvider"],
+            InferenceSession=FakeYuNetSession,
+        )
+        with (
+            patch(
+                "blurface.detector.resolve_model",
+                return_value="/models/face_detection_yunet_2023mar.onnx",
+            ),
+            patch.dict(sys.modules, {"onnxruntime": fake_ort}),
+        ):
+            with self.assertRaisesRegex(DetectorError, "YuNet ONNX"):
+                FaceDetector(
+                    "face_detection_yunet_2023mar.onnx",
+                    backend="scrfd",
+                    device="cpu",
+                )
+
 
 class FaceParsingAndMediaPipeTests(unittest.TestCase):
     def test_face_parsing_batches_eligible_tracks_and_excludes_background_and_ambiguous(self):

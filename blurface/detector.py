@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import time
 
 import cv2
@@ -290,6 +291,19 @@ class _ScrfdDetector:
                 ) from exc
             self.device = "cpu"
             backend_label = "OpenCV DNN (cpu)"
+
+        if len(self._output_names) not in {6, 9}:
+            model_file = Path(resolved).name
+            hint = (
+                " (this looks like a YuNet ONNX weight; switch detector to 'yunet' "
+                "or choose an SCRFD ONNX weight such as scrfd_10g_bnkps.onnx)"
+                if "yunet" in model_file.lower() or len(self._output_names) == 12
+                else ""
+            )
+            raise DetectorError(
+                f"model {model_file!r} has {len(self._output_names)} ONNX outputs "
+                f"(SCRFD expects 6 or 9){hint}"
+            )
 
         load_time = time.time() - t0
         print(f"Loaded SCRFD ONNX {resolved} ({load_time:.1f}s, {backend_label})")
