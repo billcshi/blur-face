@@ -68,6 +68,17 @@ def _load_pretrained(component: Any, source: str, offline: bool):
         )
 
 
+_HF_CACHE_MISS_PHRASES = (
+    "can't load",
+    "cannot load",
+    "local_files_only",
+    "not found in the local cache",
+    "is not a local folder",
+    "does not appear to have a file named",
+    "we couldn't connect to",
+)
+
+
 def _is_hf_cache_miss(exc: BaseException) -> bool:
     """Recognize the Hub's explicit local-snapshot miss without hiding damage."""
     seen: set[int] = set()
@@ -79,6 +90,10 @@ def _is_hf_cache_miss(exc: BaseException) -> bool:
             "LocalEntryNotFoundError",
         }:
             return True
+        if isinstance(current, OSError):
+            message = str(current).lower()
+            if any(phrase in message for phrase in _HF_CACHE_MISS_PHRASES):
+                return True
         current = current.__cause__ or current.__context__
     return False
 

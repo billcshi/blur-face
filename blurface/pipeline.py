@@ -133,7 +133,7 @@ class VideoProcessor:
                 offline=config.offline,
             )
         if config.mask_engine == "mediapipe":
-            return MediaPipeFaceSegmenter()
+            return MediaPipeFaceSegmenter(offline=config.offline)
         return None
 
     def run(self) -> None:

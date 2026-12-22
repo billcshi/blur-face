@@ -179,6 +179,8 @@ class FaceParsingAndMediaPipeTests(unittest.TestCase):
 
         seg = MediaPipeFaceSegmenter.__new__(MediaPipeFaceSegmenter)
         seg._mesh = FakeMesh(return_landmarks=True)
+        seg._landmarker = None
+        seg._mp = None
         seg.device = "cpu"
         seg.model_name = "mediapipe-face-mesh"
         seg.last_error = None
@@ -198,6 +200,42 @@ class FaceParsingAndMediaPipeTests(unittest.TestCase):
             frame, [t0], ambiguous_ids=set(), proxy_shape=(270, 480), dilation_ratio=0.0
         )
         self.assertIsNone(masks_missing[0])
+
+    def test_mediapipe_tasks_face_landmarker_v1_api(self):
+        lms = [SimpleNamespace(x=0.5, y=0.5) for _ in range(478)]
+        count = len(FACE_OVAL_INDICES)
+        for k, idx in enumerate(FACE_OVAL_INDICES):
+            angle = 2.0 * np.pi * k / count
+            lms[idx] = SimpleNamespace(
+                x=0.5 + 0.25 * np.cos(angle),
+                y=0.5 + 0.25 * np.sin(angle),
+            )
+
+        class FakeLandmarker:
+            def detect(self, _mp_image):
+                return SimpleNamespace(face_landmarks=[lms])
+
+            def close(self):
+                return None
+
+        seg = MediaPipeFaceSegmenter.__new__(MediaPipeFaceSegmenter)
+        seg._mesh = None
+        seg._landmarker = FakeLandmarker()
+        seg._mp = SimpleNamespace(
+            ImageFormat=SimpleNamespace(SRGB="SRGB"),
+            Image=lambda image_format, data: (image_format, data),
+        )
+        seg.device = "cpu"
+        seg.model_name = "mediapipe-face-mesh"
+        seg.last_error = None
+
+        frame = np.zeros((270, 480, 3), dtype=np.uint8)
+        t0 = SolvedTrackFrame(0, 0, 0, [160, 80, 260, 180], [160, 80, 260, 180], 0.9, 0.3)
+        masks = seg.segment_frame(
+            frame, [t0], ambiguous_ids=set(), proxy_shape=(270, 480), dilation_ratio=0.0
+        )
+        self.assertIsNotNone(masks[0])
+        self.assertEqual(masks[0][130, 210], 255)
 
     def test_missing_mediapipe_dependency_raises_diagnostic_error(self):
         with patch(

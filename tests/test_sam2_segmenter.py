@@ -109,6 +109,26 @@ class Sam2SegmenterTests(unittest.TestCase):
             _load_pretrained(Loader, "org/model", False)
         self.assertEqual(Loader.calls, [True])
 
+    def test_hf_unwrapped_oserror_cache_miss_triggers_remote_download(self):
+        class Loader:
+            calls = []
+
+            @classmethod
+            def from_pretrained(cls, _source, **options):
+                cls.calls.append(options["local_files_only"])
+                if options["local_files_only"]:
+                    raise OSError(
+                        "Can't load image processor for 'jonathandinu/face-parsing'. "
+                        "If you were trying to load it from 'https://huggingface.co/models'..."
+                    )
+                return "downloaded"
+
+        self.assertEqual(
+            _load_pretrained(Loader, "jonathandinu/face-parsing", False),
+            "downloaded",
+        )
+        self.assertEqual(Loader.calls, [True, False])
+
     @staticmethod
     def _image_prediction_segmenter(mask, scores):
         class Tensor:

@@ -10,13 +10,22 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from pathlib import Path
+import sys
 from typing import Any
+from urllib.request import urlopen
 
 import cv2
 import numpy as np
 
+from .model_store import model_directories
 from .sam2_segmenter import _clean_sam_mask, _device, _load_pretrained
 from .temporal import scale_box
+
+_MEDIAPIPE_TASK_FILENAME = "face_landmarker.task"
+_MEDIAPIPE_TASK_URL = (
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
+    "face_landmarker/float16/1/face_landmarker.task"
+)
 
 
 class FaceSegmenterError(RuntimeError):
@@ -60,7 +69,7 @@ def _face_parsing_imports():
     except (ImportError, OSError) as exc:
         raise FaceSegmenterError(
             "Face Parsing requires PyTorch and Transformers; "
-            "install them via ./install-sam2.sh (or pip install transformers torch)."
+            f'install them into this environment with: "{sys.executable}" -m pip install transformers torch'
         ) from exc
     return torch, AutoImageProcessor, AutoModelForSemanticSegmentation
 
@@ -70,10 +79,42 @@ def _mediapipe_imports():
         import mediapipe as mp
     except (ImportError, OSError) as exc:
         raise FaceSegmenterError(
-            "MediaPipe Face Mesh is not installed; install it with: "
-            "pip install mediapipe"
+            "MediaPipe Face Mesh is not installed in this virtual environment; "
+            f'install it with: "{sys.executable}" -m pip install mediapipe'
         ) from exc
     return mp
+
+
+def _resolve_mediapipe_task_model(*, offline: bool = False) -> Path:
+    """Locate or download the official Apache-2.0 MediaPipe FaceLandmarker bundle."""
+    dirs = model_directories()
+    for directory in dirs:
+        candidate = directory / _MEDIAPIPE_TASK_FILENAME
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    if offline:
+        raise FaceSegmenterError(
+            f"offline mode requires local {_MEDIAPIPE_TASK_FILENAME} in models/"
+        )
+    target_dir = dirs[-1]
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / _MEDIAPIPE_TASK_FILENAME
+    partial = target.with_suffix(".task.part")
+    partial.unlink(missing_ok=True)
+    print(f"[Model] Downloading {_MEDIAPIPE_TASK_FILENAME} (Apache-2.0)...")
+    try:
+        with urlopen(_MEDIAPIPE_TASK_URL, timeout=60) as response, partial.open("wb") as out:
+            while chunk := response.read(1024 * 1024):
+                out.write(chunk)
+        if partial.stat().st_size == 0:
+            raise RuntimeError("downloaded empty MediaPipe task file")
+        partial.replace(target)
+    except Exception as exc:
+        partial.unlink(missing_ok=True)
+        raise FaceSegmenterError(
+            f"unable to download {_MEDIAPIPE_TASK_FILENAME}: {exc}"
+        ) from exc
+    return target
 
 
 def _expanded_roi_bounds(
@@ -236,30 +277,72 @@ class FaceParsingSegmenter:
 
 
 class MediaPipeFaceSegmenter:
-    """Zero-PyTorch 468-point MediaPipe Face Mesh oval contour engine.
+    """Zero-PyTorch 468-point MediaPipe Face Mesh / FaceLandmarker oval engine.
 
-    Extremely fast (>100 FPS on CPU) with clean jawline-hugging contours on
-    frontal and moderate-angle faces. Extreme profiles or heavy occlusions that
-    yield no landmarks fail closed to configured geometric coverage.
+    Supports both modern MediaPipe 0.10.20+/1.x Tasks API (``FaceLandmarker``)
+    and legacy ``mp.solutions.face_mesh.FaceMesh``. Extreme profiles or heavy
+    occlusions that yield no landmarks fail closed to geometric coverage.
     """
 
-    def __init__(self, *, min_detection_confidence: float = 0.35) -> None:
+    def __init__(
+        self,
+        *,
+        min_detection_confidence: float = 0.35,
+        offline: bool = False,
+    ) -> None:
         mp = _mediapipe_imports()
+        self._mp = mp
+        self._mesh = None
+        self._landmarker = None
         solutions = getattr(mp, "solutions", None)
-        face_mesh_mod = getattr(solutions, "face_mesh", None) if solutions is not None else None
-        if face_mesh_mod is None:
-            raise FaceSegmenterError(
-                "Installed mediapipe package does not expose mp.solutions.face_mesh"
-            )
-        self._mesh = face_mesh_mod.FaceMesh(
-            static_image_mode=True,
-            max_num_faces=1,
-            refine_landmarks=False,
-            min_detection_confidence=float(min_detection_confidence),
+        face_mesh_mod = (
+            getattr(solutions, "face_mesh", None) if solutions is not None else None
         )
+        if face_mesh_mod is not None:
+            self._mesh = face_mesh_mod.FaceMesh(
+                static_image_mode=True,
+                max_num_faces=1,
+                refine_landmarks=False,
+                min_detection_confidence=float(min_detection_confidence),
+            )
+        else:
+            try:
+                from mediapipe.tasks.python import BaseOptions
+                from mediapipe.tasks.python import vision
+            except (ImportError, AttributeError) as exc:
+                raise FaceSegmenterError(
+                    "Installed mediapipe package exposes neither "
+                    "mediapipe.tasks.python.vision.FaceLandmarker nor "
+                    "mp.solutions.face_mesh"
+                ) from exc
+            model_path = _resolve_mediapipe_task_model(offline=offline)
+            options = vision.FaceLandmarkerOptions(
+                base_options=BaseOptions(model_asset_path=str(model_path)),
+                num_faces=1,
+                min_face_detection_confidence=float(min_detection_confidence),
+                min_face_presence_confidence=float(min_detection_confidence),
+            )
+            self._landmarker = vision.FaceLandmarker.create_from_options(options)
         self.device = "cpu"
         self.model_name = "mediapipe-face-mesh"
         self.last_error: str | None = None
+
+    def _detect_landmarks(self, rgb_roi: np.ndarray):
+        if self._mesh is not None:
+            output = self._mesh.process(rgb_roi)
+            face_list = getattr(output, "multi_face_landmarks", None)
+            if not face_list:
+                return None
+            return face_list[0].landmark
+        mp_image = self._mp.Image(
+            image_format=self._mp.ImageFormat.SRGB,
+            data=np.ascontiguousarray(rgb_roi),
+        )
+        output = self._landmarker.detect(mp_image)
+        face_list = getattr(output, "face_landmarks", None)
+        if not face_list:
+            return None
+        return face_list[0]
 
     def segment_frame(
         self,
@@ -293,13 +376,8 @@ class MediaPipeFaceSegmenter:
                 rx1, ry1, rx2, ry2 = roi_bounds
                 roi_w, roi_h = rx2 - rx1, ry2 - ry1
                 rgb_roi = cv2.cvtColor(frame_bgr[ry1:ry2, rx1:rx2], cv2.COLOR_BGR2RGB)
-                output = self._mesh.process(rgb_roi)
-                face_list = getattr(output, "multi_face_landmarks", None)
-                if not face_list:
-                    results[tid] = None
-                    continue
-                landmarks = face_list[0].landmark
-                if len(landmarks) <= max(FACE_OVAL_INDICES):
+                landmarks = self._detect_landmarks(rgb_roi)
+                if not landmarks or len(landmarks) <= max(FACE_OVAL_INDICES):
                     results[tid] = None
                     continue
                 pts = np.array(
@@ -335,3 +413,5 @@ class MediaPipeFaceSegmenter:
     def close(self) -> None:
         if self._mesh is not None and hasattr(self._mesh, "close"):
             self._mesh.close()
+        if self._landmarker is not None and hasattr(self._landmarker, "close"):
+            self._landmarker.close()

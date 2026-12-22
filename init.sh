@@ -31,6 +31,18 @@ echo "[4/4] Downloading and verifying the MIT-licensed OpenCV YuNet model..."
 "$VENV_PYTHON" scripts/download_models.py
 echo "[TIME] YuNet model: $((SECONDS - STAGE_START))s"
 
+if [[ "${CI:-false}" == "true" || "${BLUR_FACE_SKIP_MEDIAPIPE_INSTALL:-0}" == "1" ]]; then
+    echo "[NOTICE] MediaPipe installation skipped."
+else
+    echo
+    echo "[Optional] Installing MediaPipe Face Mesh into .venv (Apache-2.0, zero PyTorch)..."
+    if "$VENV_PYTHON" -m pip install mediapipe; then
+        echo "[OK] MediaPipe Face Mesh installed in .venv."
+    else
+        echo "[WARN] MediaPipe installation failed; geometric mode remains ready." >&2
+    fi
+fi
+
 if command -v ffmpeg >/dev/null 2>&1; then
     echo "[OK] System FFmpeg: $(command -v ffmpeg)"
 else
