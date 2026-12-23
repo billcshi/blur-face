@@ -119,20 +119,43 @@ def _suppress_expected_image_config_warning():
         logger.removeFilter(warning_filter)
 
 
-def _device(torch: Any, requested: str):
+def _cuda_amp_dtype(torch: Any):
+    is_bf16 = getattr(getattr(torch, "cuda", None), "is_bf16_supported", None)
+    if callable(is_bf16):
+        try:
+            if is_bf16():
+                return torch.bfloat16
+        except Exception:
+            pass
+    return getattr(torch, "float16", getattr(torch, "float32", None))
+
+
+def _device(
+    torch: Any,
+    requested: str,
+    *,
+    error_cls: type[Exception] = Sam2Error,
+    engine_label: str = "SAM 2.1",
+):
     value = str(requested).strip().lower()
     if value in {"", "auto"}:
         value = "cuda:0" if torch.cuda.is_available() else "cpu"
     elif value == "cuda":
         value = "cuda:0"
     if value.startswith("cuda") and not torch.cuda.is_available():
-        raise Sam2Error(
-            f"SAM 2.1 requested {requested!r}, but CUDA is unavailable"
+        raise error_cls(
+            f"{engine_label} requested {requested!r}, but CUDA is unavailable"
         )
+    if value == "mps":
+        mps_backend = getattr(getattr(torch, "backends", None), "mps", None)
+        if mps_backend is None or not mps_backend.is_available():
+            raise error_cls(
+                f"{engine_label} requested {requested!r}, but MPS is unavailable"
+            )
     try:
         return torch.device(value)
     except (RuntimeError, ValueError) as exc:
-        raise Sam2Error(f"invalid SAM 2.1 device: {requested!r}") from exc
+        raise error_cls(f"invalid {engine_label} device: {requested!r}") from exc
 
 
 def _clean_sam_mask(
@@ -252,7 +275,7 @@ class Sam2Segmenter:
             return_tensors="pt",
         ).to(self.device)
         autocast = (
-            self._torch.autocast("cuda", dtype=self._torch.bfloat16)
+            self._torch.autocast("cuda", dtype=_cuda_amp_dtype(self._torch))
             if self.device.type == "cuda"
             else nullcontext()
         )
@@ -264,7 +287,7 @@ class Sam2Segmenter:
         with self._torch.inference_mode(), autocast, backend_context:
             outputs = self._model(**inputs, multimask_output=True)
         masks = self._processor.post_process_masks(
-            outputs.pred_masks.detach().to("cpu"),
+            outputs.pred_masks.detach().to("cpu").float(),
             inputs["original_sizes"].detach().to("cpu"),
         )[0]
         masks_array = np.asarray(masks, dtype=np.float32)
@@ -397,7 +420,7 @@ class Sam2VideoSegmenter:
     def reset(self) -> None:
         """Start a fresh streaming session and discard stale object memory."""
         dtype = (
-            self._torch.bfloat16
+            _cuda_amp_dtype(self._torch)
             if self.device.type == "cuda"
             else self._torch.float32
         )
@@ -539,7 +562,7 @@ class Sam2VideoSegmenter:
 
     def _inference_contexts(self):
         autocast = (
-            self._torch.autocast("cuda", dtype=self._torch.bfloat16)
+            self._torch.autocast("cuda", dtype=_cuda_amp_dtype(self._torch))
             if self.device.type == "cuda"
             else nullcontext()
         )
@@ -575,7 +598,7 @@ class Sam2VideoSegmenter:
             target_h, target_w = output_shape if output_shape is not None else (src_h, src_w)
             rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame in frames_bgr]
             dtype = (
-                self._torch.bfloat16
+                _cuda_amp_dtype(self._torch)
                 if self.device.type == "cuda"
                 else self._torch.float32
             )
@@ -616,7 +639,7 @@ class Sam2VideoSegmenter:
             def _collect(output, *, only_missing: bool = False) -> None:
                 f_idx = int(output.frame_idx)
                 masks = self._processor.post_process_masks(
-                    [output.pred_masks.detach().to("cpu")],
+                    [output.pred_masks.detach().to("cpu").float()],
                     original_sizes=[[target_h, target_w]],
                     binarize=False,
                 )[0]
@@ -663,7 +686,6 @@ class Sam2VideoSegmenter:
                     start_frame_idx=earliest,
                     max_frame_num_to_track=len(frames_bgr) - earliest,
                     reverse=False,
-                    show_progress_bar=False,
                 )
                 for output in fwd_outputs:
                     _collect(output, only_missing=False)
@@ -677,7 +699,6 @@ class Sam2VideoSegmenter:
                         start_frame_idx=latest_first,
                         max_frame_num_to_track=latest_first + 1,
                         reverse=True,
-                        show_progress_bar=False,
                     )
                     for output in rev_outputs:
                         _collect(output, only_missing=True)
@@ -741,7 +762,7 @@ class Sam2VideoSegmenter:
                     frame_idx=self._frame_index,
                 )
             masks = self._processor.post_process_masks(
-                [output.pred_masks.detach().to("cpu")],
+                [output.pred_masks.detach().to("cpu").float()],
                 original_sizes=[[target_h, target_w]],
                 binarize=False,
             )[0]
@@ -792,4 +813,5 @@ class Sam2VideoSegmenter:
                 self.reset()
             except Exception:
                 self._session = None
+            self._needs_reseed = True
             return {obj_id: None for obj_id in prompts}

@@ -290,12 +290,15 @@ class FaceTracker:
         frame_gray: np.ndarray | None = None,
         *,
         threshold: float | None = None,
+        detection_ran: bool = True,
     ) -> list[TrackResult]:
         """Update tracker with (N, 4) or (N, 5) detections.
 
         When ``threshold`` is given and detections include scores below it,
         high-confidence detections are matched first and low-confidence
         detections are used in Stage 2 only to sustain already-confirmed tracks.
+        When ``detection_ran`` is ``False`` (skipped frame under ``--detect-stride``),
+        active tracks advance via Kalman prediction without incrementing ``missed``.
         """
         del frame_gray  # Kalman filter replaces optical flow
         filtered, confidences = self._filter_detections(detections, frame_h, frame_w)
@@ -307,67 +310,68 @@ class FaceTracker:
             state["predicted_box"] = _cxywh_to_xyxy(pred_cxywh, frame_w, frame_h)
             state["predicted_visible"] = _visible_fraction(pred_cxywh, frame_w, frame_h)
 
-        # Split detections into high-conf and low-conf pools for two-stage matching.
-        if threshold is not None and len(filtered) > 0:
-            high_mask = confidences >= float(threshold)
-            low_mask = ~high_mask
-        else:
-            high_mask = np.ones(len(filtered), dtype=bool)
-            low_mask = np.zeros(len(filtered), dtype=bool)
-
-        high_indices = np.flatnonzero(high_mask)
-        low_indices = np.flatnonzero(low_mask)
-        high_boxes = filtered[high_indices]
-        low_boxes = filtered[low_indices]
-
         assigned_tracks: set[int] = set()
-        matched_high_local: set[int] = set()
+        if detection_ran:
+            # Split detections into high-conf and low-conf pools for two-stage matching.
+            if threshold is not None and len(filtered) > 0:
+                high_mask = confidences >= float(threshold)
+                low_mask = ~high_mask
+            else:
+                high_mask = np.ones(len(filtered), dtype=bool)
+                low_mask = np.zeros(len(filtered), dtype=bool)
 
-        # Stage 1: match high-confidence detections to all tracks.
-        all_track_ids = sorted(self.tracks)
-        for local_di, tid in self._match(
-            high_boxes, all_track_ids, frame_w=frame_w, frame_h=frame_h, strict=False
-        ):
-            di = int(high_indices[local_di])
-            self._apply_observation(tid, filtered[di], float(confidences[di]), frame_w, frame_h)
-            assigned_tracks.add(tid)
-            matched_high_local.add(local_di)
+            high_indices = np.flatnonzero(high_mask)
+            low_indices = np.flatnonzero(low_mask)
+            high_boxes = filtered[high_indices]
+            low_boxes = filtered[low_indices]
 
-        # Stage 2: match low-confidence detections to remaining confirmed tracks.
-        remaining_confirmed = [
-            tid
-            for tid in all_track_ids
-            if tid not in assigned_tracks and self.tracks[tid]["confirmed"] >= 2
-        ]
-        if len(low_boxes) > 0 and remaining_confirmed:
+            matched_high_local: set[int] = set()
+
+            # Stage 1: match high-confidence detections to all tracks.
+            all_track_ids = sorted(self.tracks)
             for local_di, tid in self._match(
-                low_boxes, remaining_confirmed, frame_w=frame_w, frame_h=frame_h, strict=True
+                high_boxes, all_track_ids, frame_w=frame_w, frame_h=frame_h, strict=False
             ):
-                di = int(low_indices[local_di])
+                di = int(high_indices[local_di])
                 self._apply_observation(tid, filtered[di], float(confidences[di]), frame_w, frame_h)
                 assigned_tracks.add(tid)
+                matched_high_local.add(local_di)
 
-        # Stage 3: spawn new tracks from unmatched high-confidence detections only.
-        for local_di in range(len(high_boxes)):
-            if local_di in matched_high_local:
-                continue
-            di = int(high_indices[local_di])
-            box = filtered[di]
-            tid = self.next_id
-            b = box.astype(int).tolist()
-            self.tracks[tid] = {
-                "kf": _KalmanBox(box),
-                "box": b,
-                "predicted_box": b,
-                "predicted_visible": 1.0,
-                "missed": 0,
-                "confirmed": 1,
-                "observed_box": b,
-                "last_observed_box": b,
-                "confidence": float(confidences[di]),
-            }
-            assigned_tracks.add(tid)
-            self.next_id += 1
+            # Stage 2: match low-confidence detections to remaining confirmed tracks.
+            remaining_confirmed = [
+                tid
+                for tid in all_track_ids
+                if tid not in assigned_tracks and self.tracks[tid]["confirmed"] >= 2
+            ]
+            if len(low_boxes) > 0 and remaining_confirmed:
+                for local_di, tid in self._match(
+                    low_boxes, remaining_confirmed, frame_w=frame_w, frame_h=frame_h, strict=True
+                ):
+                    di = int(low_indices[local_di])
+                    self._apply_observation(tid, filtered[di], float(confidences[di]), frame_w, frame_h)
+                    assigned_tracks.add(tid)
+
+            # Stage 3: spawn new tracks from unmatched high-confidence detections only.
+            for local_di in range(len(high_boxes)):
+                if local_di in matched_high_local:
+                    continue
+                di = int(high_indices[local_di])
+                box = filtered[di]
+                tid = self.next_id
+                b = box.astype(int).tolist()
+                self.tracks[tid] = {
+                    "kf": _KalmanBox(box),
+                    "box": b,
+                    "predicted_box": b,
+                    "predicted_visible": 1.0,
+                    "missed": 0,
+                    "confirmed": 1,
+                    "observed_box": b,
+                    "last_observed_box": b,
+                    "confidence": float(confidences[di]),
+                }
+                assigned_tracks.add(tid)
+                self.next_id += 1
 
         # Stage 4: advance unmatched tracks and remove dead/exited tracks.
         dead: list[int] = []
@@ -376,13 +380,16 @@ class FaceTracker:
                 state["missed"] = 0
                 continue
             state["box"] = list(state["predicted_box"])
-            state["missed"] += 1
             exited = state["predicted_visible"] < 0.20
-            if (
-                state["missed"] > self.lost_buffer
-                or (state["confirmed"] < 2 and state["missed"] > self.tentative_buffer)
-                or exited
-            ):
+            if detection_ran:
+                state["missed"] += 1
+                expired = (
+                    state["missed"] > self.lost_buffer
+                    or (state["confirmed"] < 2 and state["missed"] > self.tentative_buffer)
+                )
+            else:
+                expired = False
+            if expired or exited:
                 dead.append(tid)
         for tid in dead:
             del self.tracks[tid]

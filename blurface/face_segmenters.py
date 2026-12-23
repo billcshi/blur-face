@@ -9,23 +9,19 @@ whenever a face cannot be confidently contoured.
 from __future__ import annotations
 
 from contextlib import nullcontext
+import math
 from pathlib import Path
 import sys
 from typing import Any
-from urllib.request import urlopen
 
 import cv2
 import numpy as np
 
-from .model_store import model_directories
-from .sam2_segmenter import _clean_sam_mask, _device, _load_pretrained
+from .model_store import resolve_model
+from .sam2_segmenter import _clean_sam_mask, _cuda_amp_dtype, _device, _load_pretrained
 from .temporal import scale_box
 
 _MEDIAPIPE_TASK_FILENAME = "face_landmarker.task"
-_MEDIAPIPE_TASK_URL = (
-    "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
-    "face_landmarker/float16/1/face_landmarker.task"
-)
 
 
 class FaceSegmenterError(RuntimeError):
@@ -69,7 +65,8 @@ def _face_parsing_imports():
     except (ImportError, OSError) as exc:
         raise FaceSegmenterError(
             "Face Parsing requires PyTorch and Transformers; "
-            f'install them into this environment with: "{sys.executable}" -m pip install transformers torch'
+            "run install-sam2.bat (Windows) or ./install-sam2.sh (Linux/macOS) "
+            f'to install the GPU/CPU runtime, or run: "{sys.executable}" -m pip install transformers torch'
         ) from exc
     return torch, AutoImageProcessor, AutoModelForSemanticSegmentation
 
@@ -86,35 +83,13 @@ def _mediapipe_imports():
 
 
 def _resolve_mediapipe_task_model(*, offline: bool = False) -> Path:
-    """Locate or download the official Apache-2.0 MediaPipe FaceLandmarker bundle."""
-    dirs = model_directories()
-    for directory in dirs:
-        candidate = directory / _MEDIAPIPE_TASK_FILENAME
-        if candidate.is_file() and candidate.stat().st_size > 0:
-            return candidate
-    if offline:
-        raise FaceSegmenterError(
-            f"offline mode requires local {_MEDIAPIPE_TASK_FILENAME} in models/"
-        )
-    target_dir = dirs[-1]
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / _MEDIAPIPE_TASK_FILENAME
-    partial = target.with_suffix(".task.part")
-    partial.unlink(missing_ok=True)
-    print(f"[Model] Downloading {_MEDIAPIPE_TASK_FILENAME} (Apache-2.0)...")
+    """Locate or download the verified Apache-2.0 MediaPipe FaceLandmarker bundle."""
     try:
-        with urlopen(_MEDIAPIPE_TASK_URL, timeout=60) as response, partial.open("wb") as out:
-            while chunk := response.read(1024 * 1024):
-                out.write(chunk)
-        if partial.stat().st_size == 0:
-            raise RuntimeError("downloaded empty MediaPipe task file")
-        partial.replace(target)
+        return Path(resolve_model(_MEDIAPIPE_TASK_FILENAME, allow_download=not offline))
     except Exception as exc:
-        partial.unlink(missing_ok=True)
         raise FaceSegmenterError(
-            f"unable to download {_MEDIAPIPE_TASK_FILENAME}: {exc}"
+            f"unable to resolve {_MEDIAPIPE_TASK_FILENAME}: {exc}"
         ) from exc
-    return target
 
 
 def _expanded_roi_bounds(
@@ -155,7 +130,12 @@ class FaceParsingSegmenter:
         offline: bool = False,
     ) -> None:
         self._torch, processor_cls, model_cls = _face_parsing_imports()
-        self.device = _device(self._torch, device)
+        self.device = _device(
+            self._torch,
+            device,
+            error_cls=FaceSegmenterError,
+            engine_label="Face Parsing",
+        )
         self.model_name = str(model)
         if not self.model_name.strip():
             raise FaceSegmenterError("face-parsing model cannot be empty")
@@ -246,7 +226,7 @@ class FaceParsingSegmenter:
             inputs = self._processor(images=crops_rgb, return_tensors="pt")
             inputs = {k: v.to(self.device) for k, v in inputs.items()}
             autocast = (
-                self._torch.autocast("cuda", dtype=self._torch.bfloat16)
+                self._torch.autocast("cuda", dtype=_cuda_amp_dtype(self._torch))
                 if self.device.type == "cuda"
                 else nullcontext()
             )
@@ -334,13 +314,20 @@ class MediaPipeFaceSegmenter:
                     "mp.solutions.face_mesh"
                 ) from exc
             model_path = _resolve_mediapipe_task_model(offline=offline)
-            options = vision.FaceLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=str(model_path)),
-                num_faces=1,
-                min_face_detection_confidence=float(min_detection_confidence),
-                min_face_presence_confidence=float(min_detection_confidence),
-            )
-            self._landmarker = vision.FaceLandmarker.create_from_options(options)
+            try:
+                # Pass model bytes via model_asset_buffer so Windows paths with
+                # non-ASCII characters (e.g. Chinese usernames/folders) work reliably.
+                options = vision.FaceLandmarkerOptions(
+                    base_options=BaseOptions(model_asset_buffer=model_path.read_bytes()),
+                    num_faces=1,
+                    min_face_detection_confidence=float(min_detection_confidence),
+                    min_face_presence_confidence=float(min_detection_confidence),
+                )
+                self._landmarker = vision.FaceLandmarker.create_from_options(options)
+            except Exception as exc:
+                raise FaceSegmenterError(
+                    f"unable to initialize MediaPipe FaceLandmarker from {model_path}: {exc}"
+                ) from exc
         self.device = "cpu"
         self.model_name = "mediapipe-face-mesh"
         self.last_error: str | None = None
@@ -386,43 +373,53 @@ class MediaPipeFaceSegmenter:
                 tid = track.track_id
                 if tid in ambiguous_ids:
                     continue
-                ref_box = track.observed_box or track.box
-                roi_bounds = _expanded_roi_bounds(ref_box, src_h, src_w, expand=1.6)
-                if roi_bounds is None:
+                try:
+                    ref_box = track.observed_box or track.box
+                    roi_bounds = _expanded_roi_bounds(ref_box, src_h, src_w, expand=1.6)
+                    if roi_bounds is None:
+                        results[tid] = None
+                        continue
+                    rx1, ry1, rx2, ry2 = roi_bounds
+                    roi_w, roi_h = rx2 - rx1, ry2 - ry1
+                    rgb_roi = cv2.cvtColor(frame_bgr[ry1:ry2, rx1:rx2], cv2.COLOR_BGR2RGB)
+                    landmarks = self._detect_landmarks(rgb_roi)
+                    if not landmarks or len(landmarks) <= max(FACE_OVAL_INDICES):
+                        results[tid] = None
+                        continue
+                    coords: list[list[int]] = []
+                    valid_pts = True
+                    for i in FACE_OVAL_INDICES:
+                        lx = float(landmarks[i].x)
+                        ly = float(landmarks[i].y)
+                        if not (math.isfinite(lx) and math.isfinite(ly)):
+                            valid_pts = False
+                            break
+                        coords.append([
+                            int(round((rx1 + lx * roi_w) * sx)),
+                            int(round((ry1 + ly * roi_h) * sy)),
+                        ])
+                    if not valid_pts:
+                        results[tid] = None
+                        continue
+                    pts = np.array(coords, dtype=np.int32)
+                    pts[:, 0] = np.clip(pts[:, 0], 0, proxy_w - 1)
+                    pts[:, 1] = np.clip(pts[:, 1], 0, proxy_h - 1)
+                    full_proxy = np.zeros((proxy_h, proxy_w), dtype=np.uint8)
+                    cv2.fillPoly(full_proxy, [pts], 255)
+                    if not np.any(full_proxy):
+                        results[tid] = None
+                        continue
+                    p_inner = tuple(scale_box(ref_box, (src_h, src_w), proxy_shape))
+                    cleaned, _ = _clean_sam_mask(
+                        full_proxy,
+                        (proxy_h, proxy_w),
+                        p_inner,
+                        dilation_ratio,
+                    )
+                    results[tid] = cleaned
+                except Exception as exc:  # noqa: BLE001
+                    self.last_error = f"{type(exc).__name__}: {exc}"
                     results[tid] = None
-                    continue
-                rx1, ry1, rx2, ry2 = roi_bounds
-                roi_w, roi_h = rx2 - rx1, ry2 - ry1
-                rgb_roi = cv2.cvtColor(frame_bgr[ry1:ry2, rx1:rx2], cv2.COLOR_BGR2RGB)
-                landmarks = self._detect_landmarks(rgb_roi)
-                if not landmarks or len(landmarks) <= max(FACE_OVAL_INDICES):
-                    results[tid] = None
-                    continue
-                pts = np.array(
-                    [
-                        [
-                            int(round((rx1 + landmarks[i].x * roi_w) * sx)),
-                            int(round((ry1 + landmarks[i].y * roi_h) * sy)),
-                        ]
-                        for i in FACE_OVAL_INDICES
-                    ],
-                    dtype=np.int32,
-                )
-                pts[:, 0] = np.clip(pts[:, 0], 0, proxy_w - 1)
-                pts[:, 1] = np.clip(pts[:, 1], 0, proxy_h - 1)
-                full_proxy = np.zeros((proxy_h, proxy_w), dtype=np.uint8)
-                cv2.fillPoly(full_proxy, [pts], 255)
-                if not np.any(full_proxy):
-                    results[tid] = None
-                    continue
-                p_inner = tuple(scale_box(ref_box, (src_h, src_w), proxy_shape))
-                cleaned, _ = _clean_sam_mask(
-                    full_proxy,
-                    (proxy_h, proxy_w),
-                    p_inner,
-                    dilation_ratio,
-                )
-                results[tid] = cleaned
             return results
         except Exception as exc:  # noqa: BLE001
             self.last_error = f"{type(exc).__name__}: {exc}"

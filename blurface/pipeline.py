@@ -51,47 +51,86 @@ def _low_conf_for(threshold: float) -> float:
     return max(0.08, float(threshold) * 0.45)
 
 
+def _release_gpu_cache() -> None:
+    """Free unused CUDA allocator blocks between offline Pass 1 and Pass 2."""
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
 class _AsyncFrameWriter:
     """Background encoder writer overlapping FFmpeg pipe I/O with compute."""
 
     def __init__(self, encoder: FFmpegEncoder, maxsize: int = 4) -> None:
         self._encoder = encoder
         self._queue: queue.Queue[np.ndarray | None] = queue.Queue(maxsize=maxsize)
+        self._stop = threading.Event()
         self._error: BaseException | None = None
         self._thread = threading.Thread(
             target=self._loop, name="blurface-writer", daemon=True
         )
         self._thread.start()
 
+    def _drain_queue(self) -> None:
+        while True:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
+
     def _loop(self) -> None:
         try:
-            while True:
-                frame = self._queue.get()
-                if frame is None:
+            while not self._stop.is_set():
+                try:
+                    frame = self._queue.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                if frame is None or self._stop.is_set():
                     break
                 buf = memoryview(np.ascontiguousarray(frame))
                 self._encoder.write(buf)
         except BaseException as exc:  # noqa: BLE001
             self._error = exc
-            # Drain remaining items so producer never deadlocks.
-            while True:
-                try:
-                    item = self._queue.get_nowait()
-                    if item is None:
-                        break
-                except queue.Empty:
-                    break
+        finally:
+            self._drain_queue()
 
     def write(self, frame: np.ndarray) -> None:
-        if self._error is not None:
-            raise self._error
-        self._queue.put(frame)
+        while True:
+            if self._error is not None:
+                raise self._error
+            if self._stop.is_set() or not self._thread.is_alive():
+                raise RuntimeError("background video writer stopped unexpectedly")
+            try:
+                self._queue.put(frame, timeout=0.1)
+                return
+            except queue.Full:
+                continue
 
     def finish(self) -> None:
-        self._queue.put(None)
-        self._thread.join()
+        while self._thread.is_alive() and not self._stop.is_set():
+            if self._error is not None:
+                break
+            try:
+                self._queue.put(None, timeout=0.1)
+                break
+            except queue.Full:
+                continue
+        self._thread.join(timeout=10.0)
         if self._error is not None:
             raise self._error
+
+    def abort(self) -> None:
+        self._stop.set()
+        self._drain_queue()
+        try:
+            self._encoder.abort()
+        except Exception:
+            pass
+        self._thread.join(timeout=2.0)
 
 
 class VideoProcessor:
@@ -229,6 +268,7 @@ class VideoProcessor:
             scene_frame = 0
             last_percent = -1
             warning_count = 0
+            prompted_ids: set[int] = set()
 
             with FFmpegEncoder(
                 config.output,
@@ -250,6 +290,7 @@ class VideoProcessor:
                             scene_id += 1
                             scene_frame = 0
                             tracker.reset()
+                            prompted_ids.clear()
                             if segmenter is not None:
                                 try:
                                     segmenter.reset()
@@ -282,6 +323,7 @@ class VideoProcessor:
                                 frame_h=info.height,
                                 frame_w=info.width,
                                 threshold=threshold,
+                                detection_ran=run_detect,
                             )
 
                         with self.profiler.phase("render"):
@@ -300,10 +342,16 @@ class VideoProcessor:
                                     frame[:] = 0
                                 ambiguous = ambiguous_track_ids(tracks)
                                 if segmenter is not None:
+                                    unprompted = any(
+                                        t.track_id not in ambiguous
+                                        and t.track_id not in prompted_ids
+                                        for t in tracks
+                                    )
                                     need_prompt = (
                                         scene_frame < 3
                                         or scene_frame % config.sam2_refresh_interval == 0
                                         or getattr(segmenter, "needs_reseed", False)
+                                        or unprompted
                                     )
                                     prompts = (
                                         {
@@ -314,6 +362,8 @@ class VideoProcessor:
                                         if need_prompt
                                         else {}
                                     )
+                                    if prompts:
+                                        prompted_ids.update(prompts)
                                     if len(tracks) > SAM_MEMORY_MAX_OBJECTS:
                                         raw_masks: dict[int, np.ndarray | None] = {}
                                     else:
@@ -404,8 +454,12 @@ class VideoProcessor:
                             read_ok, frame = source.read()
                         if not read_ok:
                             break
-                finally:
+                except BaseException:
+                    writer.abort()
+                    raise
+                else:
                     writer.finish()
+                finally:
                     if roi_segmenter is not None:
                         roi_segmenter.close()
 
@@ -463,6 +517,7 @@ class VideoProcessor:
                     frame_h=info.height,
                     frame_w=info.width,
                     threshold=threshold,
+                    detection_ran=run_detect,
                 )
             stats["max_concurrent"] = max(stats["max_concurrent"], len(tracks))
             raw_observations.append((frame_index, scene_id, tracks, threshold))
@@ -486,6 +541,7 @@ class VideoProcessor:
         solver = TrajectorySolver(
             backfill_frames=config.backfill_frames,
             release_hold_frames=config.release_hold_frames,
+            max_gap_interpolate=max(30, config.lost_buffer),
             smooth_alpha=max(0.35, min(0.95, config.smooth)),
         )
         with self.profiler.phase("solve"):
@@ -523,6 +579,8 @@ class VideoProcessor:
                     progress_end=45,
                     overall_started_at=wall_start,
                 )
+            del detector
+            _release_gpu_cache()
 
             frame_count = len(solved)
             print(
@@ -640,7 +698,10 @@ class VideoProcessor:
                                 started_at=render_started,
                                 overall_started_at=wall_start,
                             )
-                    finally:
+                    except BaseException:
+                        writer.abort()
+                        raise
+                    else:
                         writer.finish()
         finally:
             if roi_segmenter is not None:
@@ -697,6 +758,8 @@ class VideoProcessor:
                 overall_started_at=wall_start,
             )
             scan_seconds = time.perf_counter() - scan_started
+        del detector
+        _release_gpu_cache()
 
         frame_count = len(solved)
         proxy_shape = proxy_shape_for((info.height, info.width))
@@ -845,7 +908,10 @@ class VideoProcessor:
                         # Release chunk frames immediately to keep RAM bounded.
                         chunk_frames.clear()
                         cursor = chunk_end
-                finally:
+                except BaseException:
+                    writer.abort()
+                    raise
+                else:
                     writer.finish()
 
         sam_seconds = time.perf_counter() - sam_started

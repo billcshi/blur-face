@@ -385,7 +385,7 @@
             <div class="switches">
               <label class="check"><input id="mask-preview" type="checkbox"><span data-i18n="maskPreview">Mask diagnostic video</span><span class="help" tabindex="0" data-help="maskPreviewHelp">?</span></label>
               <label class="check"><input id="overwrite" type="checkbox" checked><span data-i18n="overwrite">Allow atomic overwrite</span><span class="help" tabindex="0" data-help="overwriteHelp">?</span></label>
-              <label class="check hf-option hidden"><input id="offline" type="checkbox"><span data-i18n="offline">Require offline model cache</span><span class="help" tabindex="0" data-help="offlineHelp">?</span></label>
+              <label class="check"><input id="offline" type="checkbox"><span data-i18n="offline">Require offline model cache</span><span class="help" tabindex="0" data-help="offlineHelp">?</span></label>
               <label class="check video-only"><input id="no-nvenc" type="checkbox"><span data-i18n="noNvenc">Disable NVENC</span><span class="help" tabindex="0" data-help="noNvencHelp">?</span></label>
             </div>
             </div>
@@ -496,7 +496,7 @@
         maskScale: "Geometry / fallback coverage", threshold: "Detection threshold",
         minFaceSize: "Minimum face size", tracking: "Tracking preset",
         maskPreview: "Mask diagnostic video", maskPreviewImages: "Mask diagnostic images",
-        overwrite: "Allow atomic overwrite", offline: "Require offline SAM model",
+        overwrite: "Allow atomic overwrite", offline: "Require offline model cache",
         noNvenc: "Disable NVENC", start: "Start processing", cancel: "Cancel",
         jobStatus: "Job status",
         jobHelp: "Closing this page does not cancel the job. Use Cancel to stop safely and discard incomplete output.",
@@ -506,15 +506,15 @@
         outputHelp: "The finished MP4 is written atomically to this local path.",
         imageInputHelp: "Selected paths stay local. JPEG, PNG, WebP, BMP, and TIFF are supported; source metadata is removed.",
         imageOutputHelp: "Each completed image is committed atomically to this folder. Existing files require overwrite permission.",
-        modelHelp: "The model format must match the selected detector: ONNX for YuNet or PT for optional YOLO. Local model files retain their own license and data terms.",
-        maskEngineHelp: "YuNet modes are always available. After the optional YOLO installer completes, two explicit YOLO modes appear. Ultralytics is AGPL-3.0 unless covered by an Enterprise license; the pinned akanametov/yolo-face 1.0.0 weight is offered upstream under GPL-3.0 or applicable Enterprise terms, and its WIDER FACE training-data terms also apply. Fast geometric is single-pass; SAM uses slower offline two-pass stabilization and bounded temporary storage. See THIRD_PARTY_NOTICES.md.",
-        imageMaskEngineHelp: "Fast geometric reuses the video coverage renderer. SAM uses one box-prompted contour per detected face and falls back to full configured geometry for every invalid or failed mask. The selected model is loaded once per batch.",
+        modelHelp: "The model format must match the selected detector: ONNX for YuNet/SCRFD or PT for optional YOLO. Local model files retain their own license and data terms.",
+        maskEngineHelp: "YuNet modes are always available. After the optional YOLO installer completes, two explicit YOLO modes appear. Ultralytics is AGPL-3.0 unless covered by an Enterprise license; the pinned akanametov/yolo-face 1.0.0 weight is offered upstream under GPL-3.0 or applicable Enterprise terms, and its WIDER FACE training-data terms also apply. Fast geometric is single-pass; Face Parsing, MediaPipe, and SAM 2.1 use contour masking with fail-closed geometric fallback. See THIRD_PARTY_NOTICES.md.",
+        imageMaskEngineHelp: "Fast geometric reuses the video coverage renderer. Face Parsing, MediaPipe, and SAM 2.1 contour each detected face and fall back to full configured geometry for every invalid or failed mask. The selected model is loaded once per batch.",
         samMaskExpansionHelp: "Expands a valid SAM contour by this fraction of face size before applying the combination policy. Default: 0.12; this safety margin is recommended for reliable coverage.",
         segmentationCombineHelp: "Union adds current tracker geometry to the SAM contour and is recommended. Intersection clips SAM to geometry. SAM contour only uses the selected detector for discovery, tracking, prompts, and correction. Invalid, sparse, failed, or drifted masks fall back to geometry in every mode.",
         imageSegmentationCombineHelp: "Union adds the current detected-face geometry to the SAM contour and is recommended. Intersection clips the contour to that geometry. SAM contour only uses the detector for discovery and the box prompt. Invalid, sparse, failed, or mismatched masks fall back to full configured geometry in every mode.",
-        sam2ModelHelp: "Base+ is the recommended first test. Large has the highest official benchmark quality but is slower and uses more VRAM. A named model may download during initialization; offline mode requires it in the Hugging Face cache or a selected local model folder.",
+        sam2ModelHelp: "Small is the recommended default for speed and quality. Base+ and Large offer higher detail at higher VRAM and runtime cost. A named model may download during initialization; offline mode requires it in the Hugging Face cache or a selected local model folder.",
         sam2RefreshIntervalHelp: "Run the selected detector and reseed SAM every N frames. Smaller values discover new faces sooner and correct drift more often; default: 15.",
-        deviceHelp: "Auto uses CUDA when available for SAM or optional YOLO. OpenCV YuNet always runs on CPU.",
+        deviceHelp: "Auto uses CUDA when available for Face Parsing, SAM 2.1, SCRFD (with onnxruntime-gpu), or optional YOLO. OpenCV YuNet and MediaPipe always run on CPU.",
         temporalStabilizationHelp: "Offline two-pass stabilization repairs late detections, then motion-aligns and smooths the merged final mask across Track ID changes. It takes longer and uses bounded temporary storage that is removed automatically.",
         backfillFramesHelp: "Maximum same-scene reverse repair window for a newly detected face; default: 10. Edge entry, cuts, overlap, or weak motion stops earlier.",
         releaseHoldFramesHelp: "Blend validated motion-aligned contours toward geometry over this many frames; default: 5. Unreliable propagation uses geometry immediately.",
@@ -612,7 +612,7 @@
         maskScale: "几何 / fallback 范围", threshold: "检测阈值",
         minFaceSize: "最小人脸尺寸", tracking: "追踪策略",
         maskPreview: "遮挡区域测试视频", maskPreviewImages: "遮挡区域测试图片",
-        overwrite: "允许原子覆盖输出", offline: "要求 SAM 模型离线可用",
+        overwrite: "允许原子覆盖输出", offline: "要求所有模型离线可用",
         noNvenc: "禁用 NVENC", start: "开始处理", cancel: "取消",
         jobStatus: "任务状态",
         jobHelp: "关闭此页面不会取消任务；使用取消按钮可安全停止并放弃不完整输出。",
@@ -622,15 +622,15 @@
         outputHelp: "完整编码成功后，成品 MP4 才会原子写入这个本地路径。",
         imageInputHelp: "所选图片路径只在本机使用。支持 JPEG、PNG、WebP、BMP 和 TIFF；输出不会复制源文件元数据。",
         imageOutputHelp: "每张完整图片会原子写入此目录；覆盖已有文件需要开启覆盖选项。",
-        modelHelp: "模型格式必须与所选检测器一致：YuNet 使用 ONNX，可选 YOLO 使用 PT。本地模型文件仍受其自身许可和数据条款约束。",
-        maskEngineHelp: "YuNet 两种模式始终可用；完成可选 YOLO 安装后会增加两个明确标注的 YOLO 模式。Ultralytics 默认适用 AGPL-3.0，除非另有 Enterprise 许可；固定的 akanametov/yolo-face 1.0.0 权重按上游声明适用 GPL-3.0 或相应 Enterprise 条款，其 WIDER FACE 训练数据条款也继续适用。快速几何使用单遍流程；SAM 使用更慢的离线两遍时序稳定和有上限的临时存储。详见 THIRD_PARTY_NOTICES.md。",
-        imageMaskEngineHelp: "快速几何复用视频的覆盖渲染器。SAM 对每个检测人脸生成一次框提示轮廓；任何无效或失败 mask 都回退到完整配置几何范围。整批任务只加载一次所选模型。",
+        modelHelp: "模型格式必须与所选检测器一致：YuNet / SCRFD 使用 ONNX，可选 YOLO 使用 PT。本地模型文件仍受其自身许可和数据条款约束。",
+        maskEngineHelp: "YuNet 两种模式始终可用；完成可选 YOLO 安装后会增加两个明确标注的 YOLO 模式。Ultralytics 默认适用 AGPL-3.0，除非另有 Enterprise 许可；固定的 akanametov/yolo-face 1.0.0 权重按上游声明适用 GPL-3.0 或相应 Enterprise 条款，其 WIDER FACE 训练数据条款也继续适用。快速几何使用单遍流程；Face Parsing、MediaPipe 与 SAM 2.1 均为轮廓遮挡且失败自动 fail-closed 回退几何。详见 THIRD_PARTY_NOTICES.md。",
+        imageMaskEngineHelp: "快速几何复用视频的覆盖渲染器。Face Parsing、MediaPipe 与 SAM 2.1 对每个检测人脸生成贴脸轮廓；任何无效或失败 mask 都回退到完整配置几何范围。整批任务只加载一次所选模型。",
         samMaskExpansionHelp: "先按人脸尺寸的这一比例向外扩张有效 SAM 轮廓，再应用组合策略；默认 0.12，建议保留该安全余量以确保可靠覆盖。",
         segmentationCombineHelp: "并集把当前追踪几何范围加入 SAM 轮廓，推荐使用；交集把 SAM 裁剪在几何范围内；仅 SAM 轮廓模式中，所选检测器只负责发现、追踪、提示和纠偏。稀疏、无效、失败或漂移的 mask 在所有模式下都会回退到几何覆盖。",
         imageSegmentationCombineHelp: "并集把当前检测到的人脸几何范围加入 SAM 轮廓，推荐使用；交集把轮廓裁剪在该几何范围内；仅 SAM 轮廓模式中，检测器只负责发现人脸和提供框提示。稀疏、无效、失败或不匹配的 mask 在所有模式下都会回退到完整配置几何覆盖。",
-        sam2ModelHelp: "建议先测试 Base+。Large 的官方基准质量最高，但更慢、占用更多显存。模型名可能在初始化阶段下载；离线模式要求模型已在 Hugging Face 缓存中，或选择本地模型目录。",
+        sam2ModelHelp: "Small 是默认推荐的速度与质量平衡档位；Base+ 和 Large 细节更高但耗时和显存占用更高。模型名可能在初始化阶段下载；离线模式要求模型已在 Hugging Face 缓存中，或选择本地模型目录。",
         sam2RefreshIntervalHelp: "每隔 N 帧运行一次所选检测器并重新提示 SAM。数值越小，发现新脸和纠正漂移越及时；默认 15。",
-        deviceHelp: "自动模式会让 SAM 或可选 YOLO 优先使用 CUDA；OpenCV YuNet 始终使用 CPU。",
+        deviceHelp: "自动模式会让 Face Parsing、SAM 2.1、SCRFD（安装 onnxruntime-gpu 时）或可选 YOLO 优先使用 CUDA；OpenCV YuNet 与 MediaPipe 始终使用 CPU。",
         temporalStabilizationHelp: "离线两遍处理会修补晚发现的人脸，再对所有 Track 合并后的最终 mask 做运动对齐和平滑；会增加处理时间和有上限的临时存储，结束后自动清理。",
         backfillFramesHelp: "新检测人脸在同一镜头内最多向前修补的帧数；默认 10。边缘进入、切镜、重叠或运动证据不足会提前停止。",
         releaseHoldFramesHelp: "在此帧数内将验证可靠的运动对齐轮廓逐步融合到几何范围；默认 5。传播不可靠时立即使用几何遮挡。",
@@ -691,6 +691,7 @@
       if (!$("logs").textContent.trim() || $("logs").classList.contains("empty")) {
         $("logs").textContent = t("waitingLog");
       }
+      if (typeof syncDetectorCards === "function") syncDetectorCards();
     }
     document.querySelectorAll("[data-lang-mode]").forEach(button => {
       button.addEventListener("click", () => {
@@ -886,7 +887,7 @@
       }
       updateDetectorModels();
       const rule = detectorPresetRules[name];
-      if (rule && (!activePresetName || !rule.allowed.includes(activePresetName))) {
+      if (rule && activePresetName && !rule.allowed.includes(activePresetName)) {
         applyPreset(rule.recommended);
       }
     }
@@ -900,6 +901,9 @@
       const faceParsing = engine === "face-parsing";
       const contour = sam2 || faceParsing || engine === "mediapipe";
       const hfModel = sam2 || faceParsing;
+      if ($("mask-engine").value.endsWith("-yolo") && $("detector").querySelector('option[value="yolo"]')) {
+        $("detector").value = "yolo";
+      }
       $("detector").disabled = $("mask-engine").value.endsWith("-yolo");
       syncDetectorCards();
       document.querySelectorAll(".sam2-option").forEach(node => {

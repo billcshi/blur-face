@@ -313,13 +313,20 @@ class _ScrfdDetector:
         print(f"Loaded SCRFD ONNX {resolved} ({load_time:.1f}s, {backend_label})")
 
     @staticmethod
-    def _ort_providers(ort, device: str) -> list[str]:
+    def _ort_providers(ort, device: str) -> list:
         available = set(ort.get_available_providers())
         req = str(device).strip().lower()
-        providers: list[str] = []
+        providers: list = []
         if req in {"auto", "cuda"} or req.startswith("cuda:"):
             if "CUDAExecutionProvider" in available:
-                providers.append("CUDAExecutionProvider")
+                if req.startswith("cuda:"):
+                    try:
+                        dev_id = int(req.split(":", 1)[1])
+                    except ValueError:
+                        dev_id = 0
+                    providers.append(("CUDAExecutionProvider", {"device_id": max(0, dev_id)}))
+                else:
+                    providers.append("CUDAExecutionProvider")
             elif req != "auto":
                 print("[WARN] Requested CUDA is unavailable for SCRFD; using CPU")
         if req in {"auto", "mps"} and "CoreMLExecutionProvider" in available:
@@ -341,7 +348,8 @@ class _ScrfdDetector:
     def _input_dimensions(self, width: int, height: int) -> tuple[int, int]:
         if self._static_size is not None:
             return self._static_size
-        target = min(self.max_side, 640)
+        raw = max(320, min(self.max_side, 640))
+        target = ((raw + 31) // 32) * 32
         return target, target
 
     def detect(self, frame, conf: float = 0.2):
@@ -395,17 +403,39 @@ class _ScrfdDetector:
             raise DetectorError(
                 f"unexpected SCRFD ONNX output count: {len(outputs)} (expected 6 or 9)"
             )
+
+        # Match score (last_dim=1) and bbox (last_dim=4) heads by anchor count
+        # rather than hardcoded positional indices, because OpenCV DNN's
+        # getUnconnectedOutLayersNames() does not guarantee ONNX output order.
+        score_by_count: dict[int, np.ndarray] = {}
+        bbox_by_count: dict[int, np.ndarray] = {}
+        for raw_out in outputs:
+            arr = np.asarray(raw_out, dtype=np.float32)
+            if arr.ndim == 3 and arr.shape[0] == 1:
+                arr = arr[0]
+            if arr.ndim == 1:
+                score_by_count[arr.shape[0]] = arr
+            elif arr.ndim == 2 and arr.shape[1] == 1:
+                score_by_count[arr.shape[0]] = arr.reshape(-1)
+            elif arr.ndim == 2 and arr.shape[1] == 4:
+                bbox_by_count[arr.shape[0]] = arr
+
         all_boxes: list[np.ndarray] = []
         all_scores: list[np.ndarray] = []
 
-        for idx, stride in enumerate(self._STRIDES):
-            scores = np.asarray(outputs[idx], dtype=np.float32).reshape(-1)
-            bbox_preds = np.asarray(outputs[idx + fmc], dtype=np.float32).reshape(-1, 4) * stride
+        for stride in self._STRIDES:
             feat_h = in_h // stride
             feat_w = in_w // stride
             anchors = self._anchors_for(feat_h, feat_w, stride)
-            if len(scores) != len(anchors) or len(bbox_preds) != len(anchors):
-                continue
+            expected_n = len(anchors)
+            scores = score_by_count.get(expected_n)
+            raw_bboxes = bbox_by_count.get(expected_n)
+            if scores is None or raw_bboxes is None:
+                raise DetectorError(
+                    f"SCRFD ONNX outputs do not match expected stride={stride} "
+                    f"anchor count {expected_n} for input {in_w}x{in_h}"
+                )
+            bbox_preds = raw_bboxes * stride
             keep = np.flatnonzero(scores >= conf)
             if not len(keep):
                 continue

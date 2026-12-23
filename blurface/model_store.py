@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import tempfile
 from urllib.request import urlopen
 
 OPTIONAL_YOLO_MODELS = frozenset({"yolov11m-face.pt"})
@@ -24,6 +25,13 @@ MODEL_SPECS = {
             "scrfd_10g_bnkps.onnx"
         ),
         "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+    ),
+    "face_landmarker.task": (
+        (
+            "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
+            "face_landmarker/float16/1/face_landmarker.task"
+        ),
+        "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
     ),
     # Optional only. This third-party weight comes from a fork of Ultralytics
     # and is not part of the MIT default runtime. It is downloaded only by the
@@ -69,11 +77,13 @@ def download_model(name: str, destination: Path) -> Path:
     if target.is_file() and file_digest(target) == expected_digest:
         return target
 
-    partial = target.with_suffix(target.suffix + ".part")
-    partial.unlink(missing_ok=True)
+    fd, partial_name = tempfile.mkstemp(
+        prefix=f".{name}.", suffix=".part", dir=destination
+    )
+    partial = Path(partial_name)
     print(f"[Model] Downloading {name} before video processing...")
     try:
-        with urlopen(url, timeout=60) as response, partial.open("wb") as output:
+        with os.fdopen(fd, "wb") as output, urlopen(url, timeout=60) as response:
             while chunk := response.read(1024 * 1024):
                 output.write(chunk)
         actual_digest = file_digest(partial)
@@ -95,17 +105,17 @@ def resolve_model(
     search_directories: tuple[Path, ...] | None = None,
 ) -> str:
     candidate = Path(path).expanduser()
-    if candidate.is_file():
+    if candidate.is_file() and candidate.stat().st_size > 0:
         return str(candidate.resolve())
 
     name = candidate.name
     directories = search_directories or model_directories()
     for directory in directories:
         stored = directory / name
-        if stored.is_file():
+        if stored.is_file() and stored.stat().st_size > 0:
             return str(stored.resolve())
 
-    if allow_download and name in MODEL_SPECS:
+    if allow_download and name in MODEL_SPECS and name not in OPTIONAL_YOLO_MODELS:
         destination = directories[0] if directories else Path.cwd() / "models"
         return str(download_model(name, destination))
     if allow_download:

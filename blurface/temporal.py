@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
 
@@ -31,15 +33,20 @@ def scale_box(
     source_shape: tuple[int, int],
     target_shape: tuple[int, int],
 ) -> list[int]:
-    """Scale an [x1, y1, x2, y2] box from source_shape to target_shape."""
+    """Scale an [x1, y1, x2, y2] box from source_shape to target_shape (fail-closed)."""
     source_h, source_w = source_shape
     target_h, target_w = target_shape
-    return [
-        int(round(box[0] * target_w / source_w)),
-        int(round(box[1] * target_h / source_h)),
-        int(round(box[2] * target_w / source_w)),
-        int(round(box[3] * target_h / source_h)),
-    ]
+    sx = target_w / source_w
+    sy = target_h / source_h
+    x1 = max(0, min(target_w - 1, math.floor(float(box[0]) * sx)))
+    y1 = max(0, min(target_h - 1, math.floor(float(box[1]) * sy)))
+    x2 = max(0, min(target_w, math.ceil(float(box[2]) * sx)))
+    y2 = max(0, min(target_h, math.ceil(float(box[3]) * sy)))
+    if float(box[2]) > float(box[0]):
+        x2 = max(x1 + 1, x2)
+    if float(box[3]) > float(box[1]):
+        y2 = max(y1 + 1, y2)
+    return [x1, y1, min(target_w, x2), min(target_h, y2)]
 
 
 class SceneCutDetector:
@@ -52,7 +59,13 @@ class SceneCutDetector:
         self._previous: tuple[np.ndarray, np.ndarray | None] | None = None
 
     def update(self, frame: np.ndarray) -> bool:
-        current = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+        fh, fw = frame.shape[:2]
+        if min(fh, fw) >= 720:
+            stride = max(2, min(fh // 180, fw // 320))
+            sampled = frame[::stride, ::stride]
+        else:
+            sampled = frame
+        current = cv2.resize(sampled, (160, 90), interpolation=cv2.INTER_AREA)
         if current.ndim == 3:
             current_gray = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
             current_chroma = cv2.cvtColor(current, cv2.COLOR_BGR2LAB)[..., 1:]
@@ -444,7 +457,7 @@ class BoxGuidedMaskSmoother:
                         "hold_age": np.zeros(proxy_shape, dtype=np.uint8),
                         "failure_age": failure_age,
                     }
-                    track_mask = self._apply_policy(stable, core_geom, expanded_geom)
+                    track_mask = stable
                 else:
                     self._state.pop(tid, None)
                     track_mask = expanded_geom

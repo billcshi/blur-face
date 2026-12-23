@@ -24,23 +24,22 @@ if errorlevel 2 (
 )
 
 :LICENSE_ACCEPTED
-set "SETUP_START=%TIME%"
 if /I "%BLUR_FACE_CPU_ONLY%"=="1" goto YOLO_CPU
 where nvidia-smi >nul 2>&1
 if errorlevel 1 goto YOLO_CPU
 echo [1/3] Installing the tested CUDA 12.6 PyTorch runtime...
-"%VENV_PYTHON%" -m pip install --upgrade --force-reinstall -r requirements.cuda126.lock
+"%VENV_PYTHON%" -m pip install -c requirements.lock -r requirements.cuda126.lock
 if errorlevel 1 exit /b 1
 goto YOLO_DEPS
 
 :YOLO_CPU
 echo [1/3] Installing the tested CPU PyTorch runtime...
-"%VENV_PYTHON%" -m pip install --upgrade --force-reinstall -r requirements.cpu.lock
+"%VENV_PYTHON%" -m pip install -c requirements.lock -r requirements.cpu.lock
 if errorlevel 1 exit /b 1
 
 :YOLO_DEPS
 echo [2/3] Installing the optional AGPL-3.0 Ultralytics backend...
-"%VENV_PYTHON%" -m pip install -r requirements.yolo.lock
+"%VENV_PYTHON%" -m pip install -c requirements.lock -r requirements.yolo.lock
 if errorlevel 1 exit /b 1
 
 echo [3/3] Downloading and SHA-256 verifying the optional face weight...

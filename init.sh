@@ -3,6 +3,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 SETUP_START=$SECONDS
 
+if [[ -n "${VIRTUAL_ENV:-}" ]]; then
+    echo "[ERROR] Deactivate the active virtual environment first, then run ./init.sh again." >&2
+    exit 1
+fi
+
 if ! command -v python3 >/dev/null 2>&1; then
     echo "[ERROR] Python 3 not found." >&2
     exit 1
@@ -36,7 +41,7 @@ if [[ "${CI:-false}" == "true" || "${BLUR_FACE_SKIP_MEDIAPIPE_INSTALL:-0}" == "1
 else
     echo
     echo "[Optional] Installing MediaPipe Face Mesh into .venv (Apache-2.0, zero PyTorch)..."
-    if "$VENV_PYTHON" -m pip install mediapipe; then
+    if "$VENV_PYTHON" -m pip install -c requirements.lock mediapipe; then
         echo "[OK] MediaPipe Face Mesh installed in .venv."
     else
         echo "[WARN] MediaPipe installation failed; geometric mode remains ready." >&2
@@ -74,9 +79,24 @@ else
     echo "[NOTICE] Optional YOLO skipped; YuNet remains selected."
 fi
 
+INSTALL_SAM=0
+if [[ "${CI:-false}" == "true" || "${BLUR_FACE_SKIP_SAM_INSTALL:-0}" == "1" ]]; then
+    :
+elif [[ "${BLUR_FACE_INSTALL_SAM:-0}" == "1" ]]; then
+    INSTALL_SAM=1
+elif [[ -t 0 ]]; then
+    echo
+    echo "Optional GPU contour runtime (GPU Smart Face Parsing + SAM 2.1):"
+    read -r -p "Install PyTorch + Transformers for GPU Smart and SAM 2.1? [y/N] " answer
+    [[ "$answer" =~ ^[Yy]$ ]] && INSTALL_SAM=1
+fi
+if [[ "$INSTALL_SAM" == "1" ]]; then
+    ./install-sam2.sh
+fi
+
 echo
 echo "Setup complete in $((SECONDS - SETUP_START))s."
 echo "Geometric mode with YuNet is ready without PyTorch."
-echo "Run ./install-sam2.sh for SAM, or ./install-yolo.sh to add YOLO later."
+echo "Run ./install-sam2.sh for GPU Smart (Face Parsing) & SAM 2.1, or ./install-yolo.sh to add YOLO later."
 echo "Dependency and model licenses: THIRD_PARTY_NOTICES.md"
 echo "Run: .venv/bin/blur-face input.mov -o output.mp4"

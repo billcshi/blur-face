@@ -9,6 +9,7 @@ import stat
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import uuid
 import zlib
 
@@ -17,6 +18,7 @@ import numpy as np
 
 from .config import ImageBatchConfig
 from .detector import FaceDetector
+from .face_segmenters import FaceParsingSegmenter, MediaPipeFaceSegmenter
 from .pipeline import VideoProcessor
 from .renderer import (
     apply_blur,
@@ -405,12 +407,22 @@ def _decode_image(path: Path) -> np.ndarray:
                 raise ImageInputError(f"cannot decode input image: {path}")
         else:
             orientation = _alpha_exif_orientation(encoded_bytes)
+        if unchanged.dtype == np.uint16:
+            unchanged = (unchanged >> 8).astype(np.uint8)
+        elif unchanged.dtype != np.uint8:
+            raise ImageInputError(
+                f"unsupported image sample dtype {unchanged.dtype}: {path}"
+            )
         return _apply_exif_orientation(unchanged, orientation)
     # IMREAD_COLOR applies JPEG EXIF orientation in supported OpenCV builds.
     # Decode opaque/grayscale inputs that way to preserve the existing behavior.
     image = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
     if image is None or image.ndim != 3 or image.shape[2] != 3 or image.size == 0:
         raise ImageInputError(f"cannot decode input image: {path}")
+    if image.dtype != np.uint8:
+        raise ImageInputError(
+            f"unsupported image sample dtype {image.dtype}: {path}"
+        )
     return image
 
 
@@ -607,7 +619,9 @@ class ImageProcessor:
             )
         return accepted
 
-    def _process_one(self, source: Path, detector, segmenter) -> np.ndarray:
+    def _process_one(
+        self, source: Path, detector, segmenter, roi_segmenter=None
+    ) -> np.ndarray:
         config = self.config.options
         decoded = _decode_image(source)
         if decoded.shape[2] == 4:
@@ -626,6 +640,33 @@ class ImageProcessor:
         rendered = original.copy()
         if config.mask_preview:
             rendered[:] = 0
+        roi_masks: dict[int, np.ndarray | None] = {}
+        if roi_segmenter is not None and not config.debug and detections:
+            fake_tracks = [
+                SimpleNamespace(
+                    track_id=tid,
+                    box=list(box),
+                    observed_box=list(box),
+                )
+                for tid, (box, _conf) in enumerate(detections)
+            ]
+            roi_masks = roi_segmenter.segment_frame(
+                original,
+                fake_tracks,
+                set(),
+                proxy_shape=original.shape[:2],
+                dilation_ratio=config.sam_mask_expansion,
+            )
+            if (
+                roi_segmenter.last_error
+                and self._segmentation_warning_count < 3
+            ):
+                _print_status(
+                    f"[WARN] {config.mask_engine} image segmentation failed; "
+                    f"using geometric coverage for {source.name}: "
+                    f"{roi_segmenter.last_error}"
+                )
+                self._segmentation_warning_count += 1
         for track_id, (box, confidence) in enumerate(detections):
             if config.debug:
                 draw_debug_box(
@@ -633,24 +674,33 @@ class ImageProcessor:
                 )
                 continue
             coverage = None
-            if segmenter is not None:
+            if segmenter is not None or roi_segmenter is not None:
                 bounds, inner = prepare_mask_region(
                     original, box, config.mask_scale
                 )
                 bx1, by1, bx2, by2 = bounds
-                roi = original[by1:by2, bx1:bx2].copy()
-                coverage = segmenter.build_contour(
-                    roi, inner, config.sam_mask_expansion
-                )
+                roi_shape = (by2 - by1, bx2 - bx1)
+                if segmenter is not None:
+                    roi = original[by1:by2, bx1:bx2].copy()
+                    coverage = segmenter.build_contour(
+                        roi, inner, config.sam_mask_expansion
+                    )
+                else:
+                    full_mask = roi_masks.get(track_id)
+                    if full_mask is not None:
+                        coverage = np.ascontiguousarray(
+                            full_mask[by1:by2, bx1:bx2]
+                        )
                 if coverage is not None and (
                     not isinstance(coverage, np.ndarray)
-                    or coverage.shape != roi.shape[:2]
+                    or coverage.shape != roi_shape
                     or not np.isfinite(coverage).all()
                     or not VideoProcessor._sam_mask_matches_track(coverage, inner)
                 ):
                     coverage = None
                 if (
-                    coverage is None
+                    segmenter is not None
+                    and coverage is None
                     and segmenter.last_error
                     and self._segmentation_warning_count < 3
                 ):
@@ -735,18 +785,39 @@ class ImageProcessor:
                 device=config.device,
                 allow_download=not config.offline,
                 backend=config.detector,
+                max_side=config.detect_max_side,
             )
             segmenter = None
-            if config.mask_engine == "sam2.1" and not config.debug:
-                segmenter = Sam2Segmenter(
-                    config.sam2_model,
-                    device=config.device,
-                    offline=config.offline,
-                )
+            roi_segmenter = None
+            if not config.debug:
+                if config.mask_engine == "sam2.1":
+                    segmenter = Sam2Segmenter(
+                        config.sam2_model,
+                        device=config.device,
+                        offline=config.offline,
+                    )
+                elif config.mask_engine == "face-parsing":
+                    roi_segmenter = FaceParsingSegmenter(
+                        config.face_parsing_model,
+                        device=config.device,
+                        offline=config.offline,
+                    )
+                elif config.mask_engine == "mediapipe":
+                    roi_segmenter = MediaPipeFaceSegmenter(
+                        offline=config.offline,
+                    )
+            if roi_segmenter is not None:
+                anchors.callback(roi_segmenter.close)
             _print_status(f"  0/{total} (0%) phase=images")
             try:
                 for source, output in zip(self._sources, self._outputs):
-                    rendered = self._process_one(source, detector, segmenter)
+                    rendered = (
+                        self._process_one(
+                            source, detector, segmenter, roi_segmenter
+                        )
+                        if roi_segmenter is not None
+                        else self._process_one(source, detector, segmenter)
+                    )
                     _atomic_write_image(
                         rendered,
                         output,

@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .cli import parse_args
-from .config import ImageBatchConfig
+from .config import IMAGE_SUFFIXES, ImageBatchConfig
 from .model_store import (
     MODEL_SPECS,
     OPTIONAL_YOLO_MODELS,
@@ -344,11 +344,17 @@ class JobManager:
         command = build_command(payload)
         image_mode = payload.get("media_type") == "images" or "inputs" in payload
         output_path = Path(str(payload.get("output", ""))).expanduser().resolve()
-        output_parent = output_path if image_mode else output_path.parent
-        output_parent.mkdir(parents=True, exist_ok=True)
+        if (
+            image_mode
+            and output_path.suffix.lower() in IMAGE_SUFFIXES
+            and not output_path.is_dir()
+        ):
+            output_parent = output_path.parent
+        else:
+            output_parent = output_path if image_mode else output_path.parent
         with self._lock:
             if self._status in {"starting", "running", "cancelling"}:
-                raise RuntimeError("a video is already being processed")
+                raise RuntimeError("a job is already being processed")
             self._status = "starting"
             self._progress = self._current = self._total = 0
             self._return_code = None
@@ -358,6 +364,7 @@ class JobManager:
             self._logs.clear()
         parent_anchor: _UiDirectoryAnchor | None = None
         try:
+            output_parent.mkdir(parents=True, exist_ok=True)
             parent_identity = self._job_directory_identity(output_parent)
             parent_anchor = _UiDirectoryAnchor(output_parent, parent_identity)
             if parent_anchor.dir_fd is not None:
@@ -499,7 +506,7 @@ class JobManager:
             )
             with self._lock:
                 self._process = process
-                should_cancel = self._shutdown_requested
+                should_cancel = self._shutdown_requested or self._cancel_requested
                 self._status = "cancelling" if should_cancel else "running"
                 if should_cancel:
                     self._cancel_requested = True
@@ -558,8 +565,14 @@ class JobManager:
     def cancel(self) -> None:
         with self._lock:
             process = self._process
-            if process is None or process.poll() is not None:
-                raise RuntimeError("no video is currently being processed")
+            if process is None:
+                if self._status == "starting":
+                    self._cancel_requested = True
+                    self._status = "cancelling"
+                    return
+                raise RuntimeError("no job is currently being processed")
+            if process.poll() is not None:
+                raise RuntimeError("no job is currently being processed")
             self._cancel_requested = True
             self._status = "cancelling"
         self._signal_process(process)
@@ -885,11 +898,25 @@ def _handler(token: str, jobs: JobManager):
             self.end_headers()
             self.wfile.write(encoded)
 
-        def _read_json(self) -> dict:
+        def _read_json(self, max_bytes: int = 65_536) -> dict:
             length = int(self.headers.get("Content-Length", "0"))
-            if length < 0 or length > 65_536:
+            if length < 0 or length > max_bytes:
                 raise ValueError("request body is too large")
-            return json.loads(self.rfile.read(length) or b"{}")
+            parsed = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(parsed, dict):
+                raise ValueError("request body must be a JSON object")
+            return parsed
+
+        def _valid_post_request(self) -> bool:
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                return False
+            origin = self.headers.get("Origin", "").strip()
+            if origin:
+                port = self.server.server_address[1]
+                if origin != f"http://127.0.0.1:{port}":
+                    return False
+            return True
 
         def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
             path = urlparse(self.path).path
@@ -948,10 +975,16 @@ def _handler(token: str, jobs: JobManager):
             if not self._authorized():
                 self._json(HTTPStatus.FORBIDDEN, {"error": "invalid UI token"})
                 return
+            if not self._valid_post_request():
+                self._json(
+                    HTTPStatus.FORBIDDEN,
+                    {"error": "POST requests require application/json from this local origin"},
+                )
+                return
             path = urlparse(self.path).path
             try:
                 if path == "/api/start":
-                    jobs.start(self._read_json())
+                    jobs.start(self._read_json(max_bytes=2 * 1024 * 1024))
                     self._json(HTTPStatus.ACCEPTED, {"ok": True})
                 elif path == "/api/cancel":
                     jobs.cancel()

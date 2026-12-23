@@ -24,26 +24,49 @@ Sources:
 - <https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet>
 - <https://github.com/numpy/numpy/blob/main/LICENSE.txt>
 
-## Optional SAM runtime
+## Optional GPU contour runtime (GPU Smart Face Parsing & SAM 2.1)
 
 | Component | Role | License |
 |---|---|---|
 | Meta SAM 2 code and official checkpoints | Video object segmentation | Apache-2.0 |
-| Hugging Face Transformers | SAM 2 model and processor API | Apache-2.0 |
+| `jonathandinu/face-parsing` (SegFormer-B5) | Batched GPU semantic face parsing (`--mask-engine face-parsing`) | MIT / upstream model card; trained on CelebAMask-HQ (non-commercial research dataset terms apply) |
+| Hugging Face Transformers | SAM 2 and SegFormer model/processor API | Apache-2.0 |
 | safetensors | Model tensor loading | Apache-2.0 |
 | PyTorch | Tensor runtime | BSD-style |
 | Pillow | Image utilities | HPND |
 
 The CUDA PyTorch installation may download NVIDIA runtime packages under their
-own terms. Blur Face does not copy those packages into this repository.
+own terms. Blur Face does not copy those packages into this repository. The
+default Face Parsing checkpoint (`jonathandinu/face-parsing`) was trained on
+CelebAMask-HQ; review the upstream model card and CelebAMask-HQ dataset terms
+before commercial use.
 
 Sources:
 
 - <https://github.com/facebookresearch/sam2>
+- <https://huggingface.co/jonathandinu/face-parsing>
+- <https://github.com/switchablenorms/CelebAMask-HQ>
 - <https://github.com/huggingface/transformers/blob/main/LICENSE>
 - <https://github.com/huggingface/safetensors/blob/main/LICENSE>
 - <https://github.com/pytorch/pytorch/blob/main/LICENSE>
 - <https://github.com/python-pillow/Pillow/blob/main/LICENSE>
+
+## Optional MediaPipe Face Mesh & SCRFD ONNX engines
+
+| Component | Role | License |
+|---|---|---|
+| Google MediaPipe (`mediapipe` Python package) | CPU 468-point facial landmark engine (`--mask-engine mediapipe`) | Apache-2.0 |
+| MediaPipe `face_landmarker.task` (float16 v1) | Verified SHA-256 facial landmark bundle | Apache-2.0 |
+| `scrfd_10g_bnkps.onnx` (via `fal/AuraFace-v1` / InsightFace) | Verified SHA-256 SCRFD-10GF face detector (`--detector scrfd`) | InsightFace pretrained weights carry non-commercial research terms; review upstream terms before commercial use |
+| ONNX Runtime (`onnxruntime` / `onnxruntime-gpu`, optional) | Accelerated ONNX execution for SCRFD | MIT |
+
+Sources:
+
+- <https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE>
+- <https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task>
+- <https://huggingface.co/fal/AuraFace-v1>
+- <https://github.com/deepinsight/insightface>
+- <https://github.com/microsoft/onnxruntime/blob/main/LICENSE>
 
 ## Optional YOLO detector runtime
 

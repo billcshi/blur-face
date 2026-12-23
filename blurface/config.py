@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import os
 from pathlib import Path
 
@@ -67,9 +68,12 @@ class AppConfig:
     def validate(self) -> AppConfig:
         if not self.input:
             raise ConfigError("input path is required")
-        if self.input.expanduser().resolve() == self.output.expanduser().resolve():
+        expanded_output = self.output.expanduser()
+        if self.input.expanduser().resolve() == expanded_output.resolve():
             raise ConfigError("input and output must be different files")
-        if self.output.expanduser().exists() and not self.overwrite:
+        if expanded_output.is_dir():
+            raise ConfigError(f"output path is a directory, not a file: {self.output}")
+        if os.path.lexists(expanded_output) and not self.overwrite:
             raise ConfigError("output already exists; use --overwrite to replace it")
         if not self.model.strip():
             raise ConfigError("--model cannot be empty")
@@ -80,19 +84,19 @@ class AppConfig:
             raise ConfigError(f"--detector {self.detector} requires an ONNX --model")
         if self.detector == "yolo" and model_suffix != ".pt":
             raise ConfigError("--detector yolo requires a .pt --model")
-        if not 0.0 <= self.threshold <= 1.0:
+        if not math.isfinite(self.threshold) or not 0.0 <= self.threshold <= 1.0:
             raise ConfigError("--thresh must be between 0 and 1")
         for second, threshold in self.time_thresholds:
-            if second < 0:
-                raise ConfigError("--time-thresh seconds must be non-negative")
-            if not 0.0 <= threshold <= 1.0:
+            if not math.isfinite(second) or second < 0:
+                raise ConfigError("--time-thresh seconds must be finite and non-negative")
+            if not math.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
                 raise ConfigError("--time-thresh values must be between 0 and 1")
         if self.detect_max_side < 0 or (0 < self.detect_max_side < 160):
             raise ConfigError("--detect-max-side must be 0 or at least 160")
         if self.detect_stride < 1 or self.detect_stride > 15:
             raise ConfigError("--detect-stride must be between 1 and 15")
-        if self.mask_scale < 1.0:
-            raise ConfigError("--mask-scale must be at least 1")
+        if not math.isfinite(self.mask_scale) or self.mask_scale < 1.0:
+            raise ConfigError("--mask-scale must be finite and at least 1")
         if self.mask_shape not in {"rounded-rect", "rectangle", "ellipse"}:
             raise ConfigError(
                 "--mask-shape must be rounded-rect, rectangle, or ellipse"
@@ -121,7 +125,7 @@ class AppConfig:
             raise ConfigError("--backfill-frames must be between 0 and 60")
         if not 0 <= self.release_hold_frames <= 30:
             raise ConfigError("--release-hold-frames must be between 0 and 30")
-        if not 0.0 <= self.scene_cut_sensitivity <= 1.0:
+        if not math.isfinite(self.scene_cut_sensitivity) or not 0.0 <= self.scene_cut_sensitivity <= 1.0:
             raise ConfigError(
                 "--scene-cut-sensitivity must be between 0 and 1"
             )
@@ -129,7 +133,7 @@ class AppConfig:
             raise ConfigError(
                 "--temporal-storage-limit-mb must be at least 64"
             )
-        if not 0.0 <= self.sam_mask_expansion <= 0.5:
+        if not math.isfinite(self.sam_mask_expansion) or not 0.0 <= self.sam_mask_expansion <= 0.5:
             raise ConfigError("--sam-mask-expansion must be between 0 and 0.5")
         if self.segmentation_combine not in {
             "union",
@@ -150,9 +154,11 @@ class AppConfig:
             raise ConfigError("--blur-kernel-min cannot exceed --blur-kernel")
         if self.blur_strategy not in {"adaptive", "fixed"}:
             raise ConfigError("--blur-strategy must be adaptive or fixed")
-        if self.device not in {"auto", "cpu", "cuda", "mps"} and not self.device.startswith(
-            "cuda:"
-        ):
+        valid_device = self.device in {"auto", "cpu", "cuda", "mps"}
+        if not valid_device and self.device.startswith("cuda:"):
+            suffix = self.device.split(":", 1)[1]
+            valid_device = suffix.isdigit()
+        if not valid_device:
             raise ConfigError("--device must be auto, cpu, cuda, cuda:N, or mps")
         if self.ffmpeg is not None and not self.ffmpeg.expanduser().is_file():
             raise ConfigError(f"--ffmpeg executable does not exist: {self.ffmpeg}")

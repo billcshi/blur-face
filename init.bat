@@ -52,7 +52,7 @@ if /I "%CI%"=="true" goto MEDIAPIPE_SKIPPED
 if /I "%BLUR_FACE_SKIP_MEDIAPIPE_INSTALL%"=="1" goto MEDIAPIPE_SKIPPED
 echo.
 echo [Optional] Installing MediaPipe Face Mesh into .venv (Apache-2.0, zero PyTorch)...
-"%VENV_PYTHON%" -m pip install mediapipe
+"%VENV_PYTHON%" -m pip install -c requirements.lock mediapipe
 if errorlevel 1 (
     echo [WARN] MediaPipe installation failed; geometric mode remains ready.
 ) else (

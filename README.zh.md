@@ -17,7 +17,7 @@ Blur Face 在本机完成视频或图片的解码、分析、遮挡和写入。�
 - **SAM 2.1 高质量遮挡**（`--mask-engine sam2.1`）：两遍分块 GPU 传播（默认 `facebook/sam2.1-hiera-small`），每块共享一个视频 session、自动前向/反向补帧并做轨迹引导平滑，适合复杂遮挡与大角度侧脸。
 - **MediaPipe 人脸网格（极速贴脸）**（`--mask-engine mediapipe`）：零 PyTorch 468 点脸型轮廓多边形，极端侧脸或重遮挡自动 fail-closed 回退几何遮罩。
 
-默认检测器 `face_detection_yunet_2023mar.onnx` 来自 OpenCV Zoo（MIT 许可）；另可选本地 **SCRFD ONNX**（`--detector scrfd`，优先 `onnxruntime` GPU/CPU，未安装时自动回退 OpenCV DNN）和可选 **Ultralytics YOLO**（`--detector yolo`，AGPL-3.0 / Enterprise，`akanametov/yolo-face` 权重适用 GPL-3.0 / Enterprise 及 WIDER FACE 条款）。第三方权重均不会自动下载或静默启用。
+默认检测器 `face_detection_yunet_2023mar.onnx` 来自 OpenCV Zoo（MIT 许可）；**SCRFD ONNX**（`--detector scrfd`，默认 `scrfd_10g_bnkps.onnx`）首次使用时自动下载并做 SHA-256 校验（开启 `--offline` 时禁用下载），安装 `onnxruntime`/`onnxruntime-gpu` 时优先走 ONNX Runtime 加速，否则回退 OpenCV DNN CPU；可选 **Ultralytics YOLO**（`--detector yolo`，AGPL-3.0 / Enterprise，`akanametov/yolo-face` 权重适用 GPL-3.0 / Enterprise 及 WIDER FACE 条款）不会自动下载或静默启用。完整许可与数据条款见 `THIRD_PARTY_NOTICES.md`。
 
 ## 静态图片与批处理
 
@@ -99,14 +99,15 @@ SAM 安装器在检测到 NVIDIA 时安装已测试的 CUDA 运行时，否则�
 
 ![Blur Face Local Studio](docs/blur-face-local-studio.png)
 
-主界面专为**零调参开箱即用**设计：选好媒体类型、输入、输出，直接点选 4 套一体化预设（已绑定遮挡引擎、双向时序稳定、模糊强度与覆盖范围）即可运行：
+主界面专为**零调参开箱即用**设计：选好媒体类型、输入、输出，先选一个**检测基模**（`YuNet` / `SCRFD（10G ONNX）` / 已安装的 `YOLO`），再点选对应开放的开箱即用预设即可运行：
 
-- **极速几何遮挡**：单遍卡尔曼 + ByteTrack 追踪，无需 GPU 或额外模型 — 圆角矩形、自适应模糊 `101–251`、`1.5×` 覆盖。
-- **人脸网格（CPU 极速）**：MediaPipe 468 点脸型轮廓 + 双向轨迹向前补全 `10` 帧 / 消失保持 `5` 帧，自适应模糊 `101–251`、并集、`0.12` 轮廓膨胀。
-- **GPU 智能贴脸（推荐）**：SegFormer 人脸语义分割（`jonathandinu/face-parsing`）+ GPU ROI 批处理 + 双向轨迹补全 `10` 帧，自适应模糊 `101–251`、并集、`0.12` 膨胀。
-- **SAM 2.1 高精抗遮挡**：适合重度遮挡 / 60fps 手机视频 — 分块 GPU SAM 2.1 传播 + 强力自适应模糊 `151–301`、`1.65×` 覆盖、`0.18` 膨胀、向前补全 `15` 帧、消失保持 `8` 帧。
+- **检测基模联动**：`YuNet`（MIT 内置）开放轻量 CPU 预设（**极速几何**、**极速贴脸**）；`SCRFD（10G ONNX）` 首次使用自动下载校验并解锁全部 4 套预设；已通过 `install-yolo` 安装的 `YOLO`（打开页面自动默认选中）开放 **极速几何**、**GPU 智能（推荐）**、**SAM 2.1 高精度**。
+- **极速几何**：单遍卡尔曼 + ByteTrack 追踪，无需 GPU 或额外模型 — 圆角矩形、自适应模糊 `101–251`、`1.5×` 覆盖。
+- **极速贴脸（MediaPipe）**：MediaPipe 468 点脸型轮廓（`init.bat` / `init.sh` 默认安装，可设 `BLUR_FACE_SKIP_MEDIAPIPE_INSTALL=1` 跳过）+ 双向轨迹向前补全 `10` 帧 / 消失保持 `5` 帧，自适应模糊 `101–251`、并集、`0.12` 轮廓膨胀。
+- **GPU 智能（推荐）**：SegFormer 人脸语义分割（`jonathandinu/face-parsing`，与 SAM 2.1 共用 `install-sam2.bat` / `./install-sam2.sh` 安装的 PyTorch + Transformers 运行时）+ GPU ROI 批处理 + 双向轨迹补全 `10` 帧，自适应模糊 `101–251`、并集、`0.12` 膨胀。
+- **SAM 2.1 高精度**：适合重度遮挡 / 60fps 手机视频 — 分块 GPU SAM 2.1 传播（同样由 `install-sam2` 安装）+ 强力自适应模糊 `151–301`、`1.65×` 覆盖、`0.18` 膨胀、向前补全 `15` 帧、消失保持 `8` 帧。
 
-如需单独切换遮挡引擎、更换检测器（`YuNet`、`SCRFD ONNX` 或已安装的 `YOLO`）、调整 SAM 2.1 尺寸（`Small` / `Tiny` / `Base+` / `Large`）或微调单项参数，可按需展开**高级参数**。UI 支持中英文自动识别与 `Auto / EN / 中文` 手动切换。
+如需单独覆盖遮挡引擎、调整 SAM 2.1 尺寸（`Small` / `Tiny` / `Base+` / `Large`）或微调单项参数，可按需展开**展开高级参数**。UI 支持中英文自动识别与 `Auto / EN / 中文` 手动切换。
 
 启用“**遮挡区域测试视频**”后，输出为黑色背景，蓝色像素就是正常结果最终会模糊的准确范围；其中不包含原视频像素、音频、检测框、Track ID 或文字。
 

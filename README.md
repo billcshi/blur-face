@@ -31,10 +31,13 @@ click **Start processing**.
   fallback on extreme profiles or occlusions.
 
 The default `face_detection_yunet_2023mar.onnx` detector comes from OpenCV Zoo
-(MIT). Optional **SCRFD ONNX** (`--detector scrfd`, using `onnxruntime` GPU/CPU
-with OpenCV DNN fallback) and optional **Ultralytics YOLO** (`--detector yolo`,
-AGPL-3.0 / Enterprise; `akanametov/yolo-face` GPL-3.0 / Enterprise + WIDER FACE
-terms) are never downloaded or enabled automatically.
+(MIT). **SCRFD ONNX** (`--detector scrfd`, default `scrfd_10g_bnkps.onnx`)
+auto-downloads its SHA-256-verified weight on first use (unless `--offline` is
+set) and runs on `onnxruntime` GPU/CPU when installed or OpenCV DNN CPU
+otherwise. Optional **Ultralytics YOLO** (`--detector yolo`, AGPL-3.0 /
+Enterprise; `akanametov/yolo-face` GPL-3.0 / Enterprise + WIDER FACE terms) is
+never downloaded or enabled automatically. See `THIRD_PARTY_NOTICES.md` for all
+model licenses and dataset terms.
 
 ## Still images and batches
 
@@ -134,27 +137,34 @@ files or the setup scripts changed.
 ![Blur Face Local Studio](docs/blur-face-local-studio.png)
 
 The main form is designed to work out of the box without opening **Advanced
-settings**: choose media type, input, output, and one of the four unified
-presets (each bundles the masking engine, temporal stabilization, blur strength,
-and coverage):
+settings**: choose media type, input, output, a **Base detector** (`YuNet`,
+`SCRFD (10G ONNX)`, or installed `YOLO`), and one of the enabled unified
+presets:
 
+- **Base detector**: `YuNet` (MIT built-in) enables the lightweight CPU presets
+  (`Fast geometric` and `Face Mesh`); `SCRFD (10G ONNX)` auto-downloads its
+  verified weight on first use and unlocks all 4 presets; installed `YOLO`
+  (`yolov11m-face`, auto-selected when installed via `install-yolo`) unlocks
+  `Fast geometric`, `GPU Smart`, and `SAM 2.1 High Quality`.
 - **Fast geometric**: single-pass Kalman + ByteTrack tracking, no GPU or extra
   models needed — rounded rectangle, adaptive blur `101–251`, `1.5×` coverage.
-- **Face Mesh (CPU fast)**: MediaPipe 468-point jawline contour + offline
-  bidirectional backfill (`10` frames) and release hold (`5` frames), adaptive
-  blur `101–251`, `union`, `0.12` expansion.
-- **GPU Smart (recommended)**: SegFormer Face Parsing (`jonathandinu/face-parsing`)
-  with batched GPU ROI inference + bidirectional backfill (`10` frames),
-  adaptive blur `101–251`, `union`, `0.12` expansion.
+- **Face Mesh (CPU fast)**: MediaPipe 468-point jawline contour (installed by
+  default in `init.bat` / `init.sh`; set `BLUR_FACE_SKIP_MEDIAPIPE_INSTALL=1`
+  to skip) + offline bidirectional backfill (`10` frames) and release hold (`5`
+  frames), adaptive blur `101–251`, `union`, `0.12` expansion.
+- **GPU Smart (recommended)**: SegFormer Face Parsing (`jonathandinu/face-parsing`,
+  requires the shared PyTorch + Transformers runtime from `install-sam2.bat` /
+  `./install-sam2.sh`) with batched GPU ROI inference + bidirectional backfill
+  (`10` frames), adaptive blur `101–251`, `union`, `0.12` expansion.
 - **SAM 2.1 High Quality**: heavy occlusion / 60fps footage — chunked GPU
-  SAM 2.1 propagation + strong adaptive blur `151–301`, `1.65×` coverage,
-  `0.18` expansion, `15`-frame backfill, `8`-frame release hold.
+  SAM 2.1 propagation (also installed by `install-sam2`) + strong adaptive blur
+  `151–301`, `1.65×` coverage, `0.18` expansion, `15`-frame backfill, `8`-frame
+  release hold.
 
 **Advanced settings** remains available when you want to override the masking
-engine manually, switch the detector (`YuNet`, `SCRFD ONNX`, or installed
-`YOLO`), pick a different SAM 2.1 size (`Small` / `Tiny` / `Base+` / `Large`),
-set a custom Face Parsing checkpoint, or fine-tune individual knobs. The UI
-supports automatic English/Chinese selection and manual `Auto / EN / 中文`
+engine manually, pick a different SAM 2.1 size (`Small` / `Tiny` / `Base+` /
+`Large`), set a custom Face Parsing checkpoint, or fine-tune individual knobs.
+The UI supports automatic English/Chinese selection and manual `Auto / EN / 中文`
 switching.
 
 Enable **Mask diagnostic video / 遮挡区域测试视频** to produce a black video

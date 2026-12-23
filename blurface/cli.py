@@ -193,8 +193,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--model",
-        default="face_detection_yunet_2023mar.onnx",
-        help="Local detector model (.onnx for YuNet/SCRFD, .pt for YOLO)",
+        default=None,
+        help="Detector model (.onnx for YuNet/SCRFD, .pt for YOLO; defaults per --detector)",
     )
     parser.add_argument("--thresh", type=float, default=0.3)
     parser.add_argument("--time-thresh", type=parse_time_thresh, default=())
@@ -310,9 +310,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--device",
-        choices=("auto", "cpu", "cuda", "mps"),
         default="auto",
-        help="Compute device; auto uses CUDA when available, otherwise CPU",
+        help="Compute device (auto, cpu, cuda, cuda:N, mps); auto uses CUDA when available",
     )
     parser.add_argument(
         "--temporal-storage-limit-mb",
@@ -565,13 +564,25 @@ def _image_destinations(
     return (output,), output.parent
 
 
+_DEFAULT_MODELS = {
+    "yunet": "face_detection_yunet_2023mar.onnx",
+    "scrfd": "scrfd_10g_bnkps.onnx",
+    "yolo": "yolov11m-face.pt",
+}
+
+
 def _app_config(args, input_path: Path, output_path: Path) -> AppConfig:
+    model = (
+        args.model
+        if args.model is not None
+        else _DEFAULT_MODELS.get(args.detector, "face_detection_yunet_2023mar.onnx")
+    )
     return AppConfig(
         input=input_path,
         output=output_path,
         overwrite=args.overwrite,
         detector=args.detector,
-        model=args.model,
+        model=model,
         threshold=args.thresh,
         time_thresholds=args.time_thresh,
         detect_max_side=args.detect_max_side,
